@@ -128,6 +128,25 @@ it("the uncapped-wrangler detector ignores only echoed text", () => {
   expect(uncappedWrangler("echo retry; timeout -k 10 90 npx wrangler rollback x")).toBe(0);
 });
 
+/** A GitHub expression, built from parts so the lint rule on template-like strings stays quiet. */
+const ghExpr = (x: string) => ["$", "{{ ", x, " }}"].join("");
+
+it("the production job's first step allows only FiailiAed from main (D19)", () => {
+  const job = jobBlock(read(".github/workflows/deploy.yml"), "production");
+  const [, stepsText = ""] = job.split(/^ {4}steps:$/m);
+  const first = stepsText.split(/^ {6}- /m)[1] ?? "";
+  expect(first).toMatch(/^name: Gate/);
+  expect(first).toContain(`TRIGGERING_ACTOR: ${ghExpr("github.triggering_actor")}`);
+  expect(first).toContain('[ "$TRIGGERING_ACTOR" != "FiailiAed" ]');
+  expect(first).toContain("::error::Production deploys may only be started by FiailiAed (D19)");
+  expect(first).toContain(`REF: ${ghExpr("github.ref")}`);
+  expect(first).toContain('[ "$REF" != "refs/heads/main" ]');
+  // No expression interpolation inside the script itself (values come in through env:).
+  const script = first.split(/^ {8}run: \|$/m)[1] ?? "";
+  expect(script.length).toBeGreaterThan(0);
+  expect(script).not.toContain("${{");
+});
+
 it("every wrangler call in the rollback step is capped with timeout", () => {
   const job = jobBlock(read(".github/workflows/deploy.yml"), "production");
   const step = job.split(/^ {6}- /m).find((s) => s.startsWith("name: Automatic rollback")) ?? "";

@@ -44,11 +44,12 @@ jobs:
           BASE_URL: https://staging.laxcal.co
 
   production:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # The main-only rule is a failing step below, not a skipping `if:` (D19).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: production
     concurrency: production
-    # Every step has its own timeout (sum 83 min), so a hung step fails like any other and the
+    # Every step has its own timeout (sum 84 min), so a hung step fails like any other and the
     # always() rollback still runs. The job limit stays above that sum; a job-level timeout would
     # also kill the rollback and leave production split at 10/90.
     timeout-minutes: 95
@@ -56,6 +57,23 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
+      # D19/R3: only FiailiAed may start production, and only from main. triggering_actor is the
+      # user who started THIS run, including a re-run (github.actor stays the original starter):
+      # https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context
+      - name: Gate (started by FiailiAed from main, D19)
+        timeout-minutes: 1
+        env:
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$TRIGGERING_ACTOR" != "FiailiAed" ]; then
+            echo "::error::Production deploys may only be started by FiailiAed (D19)"
+            exit 1
+          fi
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Production deploys only from refs/heads/main (D19), not $REF"
+            exit 1
+          fi
       - name: Guard (secrets present?)
         timeout-minutes: 1
         run: |
