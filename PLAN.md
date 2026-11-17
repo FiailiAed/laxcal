@@ -1,6 +1,6 @@
 # LAXCAL build plan (agent format)
 
-version: 1.1
+version: 1.2
 date: 2026-11-16
 status: approved by Colin 2026-11-16
 human_source: https://claude.ai/artifact/P59zhYajuzM7sxXJ1Tiy56
@@ -65,6 +65,7 @@ Actors:
 | D14 | Cloudflare has no built-in automatic rollback. The R3 rollback triggers are scripted in `deploy.yml` | decided 2026-11-16 |
 | D15 | Worker tests use `@cloudflare/vitest-plugin` (the renamed `@cloudflare/vitest-pool-workers`) with Vitest 4.1 or later | decided 2026-11-16 |
 | D16 | WP1 starts before the Cloudflare account exists. Its pull request is not merged until AC-1.4 is shown | decided 2026-11-16 |
+| D17 | The license allowlist check (section 12, check 9) allows LGPL-2.1 and LGPL-3.0 licenses for packages that are dev-only in `package-lock.json`. Packages that ship in the Worker keep the strict allowlist | decided 2026-11-16 |
 
 The payments adapter (section 9.4) MUST hide the charge type so D2 can change without touching routes.
 
