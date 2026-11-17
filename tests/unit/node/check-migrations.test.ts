@@ -1,40 +1,124 @@
 // Copyright 1822 LACROSSE LLC
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 
-const run = (args: string[]) =>
+const SRC = "tests/fixtures/src-reads-used_col";
+const CREATE = "CREATE TABLE widget (id INTEGER PRIMARY KEY, used_col TEXT, other TEXT);\n";
+
+const run = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
   spawnSync("node", ["--experimental-strip-types", "scripts/check-migrations.ts", ...args], {
     encoding: "utf8",
+    env,
   });
 
-it("accepts a clean migrations folder", () => {
-  const r = run(["--local-only", "--dir", "tests/fixtures/migrations-ok"]);
-  expect(r.status, r.stderr).toBe(0);
-}, 60_000);
+/** Writes a throwaway migrations folder (nothing is committed). */
+function migrations(...files: string[]): string {
+  const d = mkdtempSync(join(tmpdir(), "laxcal-fixture-"));
+  files.forEach((sql, i) => {
+    writeFileSync(join(d, `000${i + 1}_m.sql`), sql);
+  });
+  return d;
+}
 
-it("rejects a migration that drops a column src reads", () => {
-  const r = run([
-    "--local-only",
-    "--dir",
-    "tests/fixtures/migrations-drop",
-    "--src",
-    "tests/fixtures/src-reads-used_col",
-  ]);
-  expect(r.status).toBe(1);
-  expect(r.stderr).toContain("used_col");
-}, 60_000);
+const T = 60_000;
 
-it("without --local-only and without a token prints NOT RUN and fails", () => {
-  const r = spawnSync(
-    "node",
-    [
-      "--experimental-strip-types",
-      "scripts/check-migrations.ts",
-      "--dir",
-      "tests/fixtures/migrations-ok",
-    ],
-    { encoding: "utf8", env: { ...process.env, CLOUDFLARE_API_TOKEN: "" } },
+it(
+  "accepts a clean migrations folder",
+  () => {
+    const r = run(["--local-only", "--dir", "tests/fixtures/migrations-ok"]);
+    expect(r.status, r.stderr).toBe(0);
+  },
+  T,
+);
+
+it(
+  "rejects a migration that drops a column src reads",
+  () => {
+    const r = run(["--local-only", "--dir", "tests/fixtures/migrations-drop", "--src", SRC]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("used_col");
+  },
+  T,
+);
+
+const evasions: [string, string][] = [
+  ["COLUMN keyword omitted", "ALTER TABLE widget DROP used_col;"],
+  ["upper case name", "ALTER TABLE widget DROP COLUMN USED_COL;"],
+  ["RENAME without COLUMN", "ALTER TABLE widget RENAME used_col TO c2;"],
+  ["RENAME COLUMN", "ALTER TABLE widget RENAME COLUMN used_col TO c2;"],
+  ["quoted name", 'ALTER TABLE widget DROP COLUMN "used_col";'],
+];
+for (const [label, sql] of evasions) {
+  it(
+    `fails when src reads the column: ${label}`,
+    () => {
+      const dir = migrations(CREATE, sql);
+      const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+      expect(r.status, r.stdout + r.stderr).toBe(1);
+      expect(r.stderr.toLowerCase()).toContain("used_col");
+    },
+    T,
   );
-  expect(r.status).toBe(1);
-  expect(r.stderr).toContain("NOT RUN: staging schema check needs Cloudflare secrets (H0.2)");
-}, 60_000);
+}
+
+it(
+  "fails when src reads a renamed table",
+  () => {
+    const dir = migrations(CREATE, "ALTER TABLE widget RENAME TO widget_old;");
+    const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('"widget"');
+  },
+  T,
+);
+
+it(
+  "ignores destructive words inside comments",
+  () => {
+    const dir = migrations(
+      CREATE,
+      "-- ALTER TABLE widget DROP COLUMN used_col;\n/* ALTER TABLE widget DROP used_col; */\nSELECT 1;",
+    );
+    const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status, r.stderr).toBe(0);
+  },
+  T,
+);
+
+it(
+  "fails closed on DROP TABLE and asks for a human",
+  () => {
+    const dir = migrations(CREATE, "DROP TABLE widget;");
+    const r = run(["--local-only", "--dir", dir, "--src", "tests/fixtures/migrations-ok"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("a human must confirm");
+  },
+  T,
+);
+
+it(
+  "applies the --dir migrations: invalid SQL fails the check",
+  () => {
+    const dir = migrations("THIS IS NOT SQL;");
+    const r = run(["--local-only", "--dir", dir, "--src", "tests/fixtures/migrations-ok"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("FAIL");
+  },
+  T,
+);
+
+it(
+  "without --local-only and without a token prints NOT RUN and fails",
+  () => {
+    const r = run(["--dir", "tests/fixtures/migrations-ok"], {
+      ...process.env,
+      CLOUDFLARE_API_TOKEN: "",
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("NOT RUN: staging schema check needs Cloudflare secrets (H0.2)");
+  },
+  T,
+);

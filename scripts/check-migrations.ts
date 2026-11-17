@@ -4,9 +4,9 @@
 // Flags: --dir <migrations dir> --src <src dir> --local-only
 //   --local-only skips the staging schema check. Only the npm script passes it; CI never does.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(name);
@@ -28,16 +28,31 @@ const sqlFiles = readdirSync(dir)
   .sort();
 
 // (b) destructive statements whose target is read by src/.
+function stripComments(sql: string): string {
+  return sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--.*$/gm, " ");
+}
+
+const NAME = '["`\\[]?(\\w+)';
+// COLUMN is optional in SQLite (`DROP used_col`, `RENAME used_col TO x`). The lookahead keeps
+// `DROP TABLE|INDEX|VIEW|TRIGGER` from being read as a column called TABLE.
+const COLUMN_PATTERNS = [
+  new RegExp(`\\bDROP\\s+(?!(?:TABLE|INDEX|VIEW|TRIGGER)\\b)(?:COLUMN\\s+)?${NAME}`, "gi"),
+  new RegExp(`\\bRENAME\\s+(?:COLUMN\\s+)?${NAME}\\s+TO\\b`, "gi"),
+  // Renaming a table that src reads breaks it the same way.
+  new RegExp(`\\bALTER\\s+TABLE\\s+${NAME}\\s+RENAME\\s+TO\\b`, "gi"),
+];
+const DROP_TABLE = new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${NAME}`, "gi");
+
 function destructiveNames(sql: string): string[] {
-  const clean = sql.replace(/--.*$/gm, "");
+  const clean = stripComments(sql);
   const names: string[] = [];
-  const patterns = [
-    /DROP\s+COLUMN\s+["`[]?(\w+)/gi,
-    /RENAME\s+COLUMN\s+["`[]?(\w+)/gi,
-    /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`[]?(\w+)/gi,
-  ];
-  for (const re of patterns) for (const m of clean.matchAll(re)) if (m[1]) names.push(m[1]);
+  for (const re of COLUMN_PATTERNS) for (const m of clean.matchAll(re)) if (m[1]) names.push(m[1]);
   return names;
+}
+
+function dropTables(sql: string): string[] {
+  const clean = stripComments(sql);
+  return [...clean.matchAll(DROP_TABLE)].map((m) => m[1] ?? "?");
 }
 
 function checkDrops(): string[] {
@@ -47,10 +62,18 @@ function checkDrops(): string[] {
     .join("\n");
   const problems: string[] = [];
   for (const f of sqlFiles) {
-    for (const name of destructiveNames(readFileSync(join(dir, f), "utf8"))) {
-      if (new RegExp(`\\b${name}\\b`).test(srcText)) {
+    const sql = readFileSync(join(dir, f), "utf8");
+    for (const name of destructiveNames(sql)) {
+      if (new RegExp(`\\b${name}\\b`, "i").test(srcText)) {
         problems.push(`${f}: drops/renames "${name}" which is read in ${srcDir}/`);
       }
+    }
+    // FAIL CLOSED: a table rebuild (create new, copy, DROP TABLE old, rename) can hide a dropped
+    // column from the patterns above, so any DROP TABLE needs a human to confirm it.
+    for (const t of dropTables(sql)) {
+      problems.push(
+        `${f}: DROP TABLE "${t}": a human must confirm no column src reads is lost in the rebuild`,
+      );
     }
   }
   return problems;
@@ -63,10 +86,42 @@ function wrangler(args: string[]): string {
   });
 }
 
+/** Wrangler has no flag for the migrations folder, so --dir gets a throwaway config pointing at it. */
+function configFor(tmp: string): string {
+  if (dir === "migrations") return "wrangler.jsonc";
+  const path = join(tmp, "wrangler.jsonc");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      name: "migration-check",
+      compatibility_date: "2026-11-16",
+      d1_databases: [
+        {
+          binding: "DB",
+          database_name: "migration-check",
+          database_id: "00000000-0000-0000-0000-000000000000",
+          migrations_dir: resolve(dir),
+        },
+      ],
+    }),
+  );
+  return path;
+}
+
 function applyToEmptyLocal(): void {
   const tmp = mkdtempSync(join(tmpdir(), "laxcal-mig-"));
   try {
-    wrangler(["d1", "migrations", "apply", "DB", "--local", "--persist-to", tmp]);
+    wrangler([
+      "d1",
+      "migrations",
+      "apply",
+      "DB",
+      "--local",
+      "--config",
+      configFor(tmp),
+      "--persist-to",
+      join(tmp, "state"),
+    ]);
     console.log("OK: migrations apply to an empty local D1");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
