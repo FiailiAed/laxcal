@@ -147,6 +147,37 @@ it("the production job's first step allows only FiailiAed from main (D19)", () =
   expect(script).not.toContain("${{");
 });
 
+it("CODEOWNERS requires FiailiAed on every R1 and D21 path", () => {
+  const owners = read("CODEOWNERS")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+  const owned = new Map(owners.map((l) => [l.split(/\s+/)[0], l.split(/\s+/).slice(1)]));
+  for (const p of [
+    // R1
+    "/src/providers/payments/",
+    "/src/routes/system/",
+    "/src/platform/crypto*",
+    "/src/domain/claim.ts",
+    "/src/domain/booking-states.ts",
+    "/migrations/",
+    "/.github/",
+    // D21
+    "/scripts/",
+    "/package.json",
+    "/CODEOWNERS",
+    "/wrangler.jsonc",
+    "/tsconfig.json",
+    "/biome.json",
+    "/vitest.config.ts",
+    "/playwright.config.ts",
+    "/lighthouserc.cjs",
+    "/.gitleaks.toml",
+  ]) {
+    expect(owned.get(p), p).toContain("@FiailiAed");
+  }
+});
+
 it("every wrangler call in the rollback step is capped with timeout", () => {
   const job = jobBlock(read(".github/workflows/deploy.yml"), "production");
   const step = job.split(/^ {6}- /m).find((s) => s.startsWith("name: Automatic rollback")) ?? "";

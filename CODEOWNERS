@@ -5,3 +5,14 @@
 /src/domain/booking-states.ts @FiailiAed
 /migrations/ @FiailiAed
 /.github/ @FiailiAed
+# D21: scripts, package manifest, this file and the check config files.
+/scripts/ @FiailiAed
+/package.json @FiailiAed
+/CODEOWNERS @FiailiAed
+/wrangler.jsonc @FiailiAed
+/tsconfig.json @FiailiAed
+/biome.json @FiailiAed
+/vitest.config.ts @FiailiAed
+/playwright.config.ts @FiailiAed
+/lighthouserc.cjs @FiailiAed
+/.gitleaks.toml @FiailiAed
