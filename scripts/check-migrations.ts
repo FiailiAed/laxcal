@@ -28,31 +28,77 @@ const sqlFiles = readdirSync(dir)
   .sort();
 
 // (b) destructive statements whose target is read by src/.
-function stripComments(sql: string): string {
+// The patterns run over two comment-stripped copies and the findings are unioned:
+//  - naive: regex stripping, which wrongly eats real SQL after a '--' or '/*' inside a literal;
+//  - quote-aware: skips '...', "...", `...` and [...] before looking for comments.
+// Text is dropped only when BOTH call it a comment, so a stripper mistake can only add findings
+// (false positives, the safe direction). The raw text is not used: it would fail every migration
+// that merely mentions a destructive statement in a comment.
+function stripCommentsNaive(sql: string): string {
   return sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--.*$/gm, " ");
 }
 
-const NAME = '["`\\[]?(\\w+)';
+const CLOSE: Record<string, string> = { "'": "'", '"': '"', "`": "`", "[": "]" };
+
+function stripCommentsQuoteAware(sql: string): string {
+  let out = "";
+  let i = 0;
+  while (i < sql.length) {
+    const c = sql[i] ?? "";
+    const close = CLOSE[c];
+    if (close) {
+      // SQLite has no backslash escapes; a doubled quote ('') closes and reopens, same result.
+      const end = sql.indexOf(close, i + 1);
+      const stop = end < 0 ? sql.length : end + 1;
+      out += sql.slice(i, stop);
+      i = stop;
+    } else if (sql.startsWith("--", i)) {
+      const end = sql.indexOf("\n", i);
+      out += " ";
+      i = end < 0 ? sql.length : end;
+    } else if (sql.startsWith("/*", i)) {
+      const end = sql.indexOf("*/", i + 2);
+      out += " ";
+      i = end < 0 ? sql.length : end + 2;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+function variants(sql: string): string[] {
+  return [stripCommentsNaive(sql), stripCommentsQuoteAware(sql)];
+}
+
+// SQLite accepts "x", `x`, [x] and 'x' as identifier quoting.
+const Q = "[\"'`\\[]?";
+const NAME = `${Q}(\\w+)`;
+// A table may carry a schema prefix: main.widget, "main"."widget".
+const TABLE = `(?:${Q}\\w+${Q}\\s*\\.\\s*)?${NAME}`;
 // COLUMN is optional in SQLite (`DROP used_col`, `RENAME used_col TO x`). The lookahead keeps
 // `DROP TABLE|INDEX|VIEW|TRIGGER` from being read as a column called TABLE.
 const COLUMN_PATTERNS = [
   new RegExp(`\\bDROP\\s+(?!(?:TABLE|INDEX|VIEW|TRIGGER)\\b)(?:COLUMN\\s+)?${NAME}`, "gi"),
   new RegExp(`\\bRENAME\\s+(?:COLUMN\\s+)?${NAME}\\s+TO\\b`, "gi"),
   // Renaming a table that src reads breaks it the same way.
-  new RegExp(`\\bALTER\\s+TABLE\\s+${NAME}\\s+RENAME\\s+TO\\b`, "gi"),
+  new RegExp(`\\bALTER\\s+TABLE\\s+${TABLE}\\s+RENAME\\s+TO\\b`, "gi"),
 ];
-const DROP_TABLE = new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${NAME}`, "gi");
+const DROP_TABLE = new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${TABLE}`, "gi");
 
 function destructiveNames(sql: string): string[] {
-  const clean = stripComments(sql);
-  const names: string[] = [];
-  for (const re of COLUMN_PATTERNS) for (const m of clean.matchAll(re)) if (m[1]) names.push(m[1]);
-  return names;
+  const names = new Set<string>();
+  for (const text of variants(sql))
+    for (const re of COLUMN_PATTERNS) for (const m of text.matchAll(re)) if (m[1]) names.add(m[1]);
+  return [...names];
 }
 
 function dropTables(sql: string): string[] {
-  const clean = stripComments(sql);
-  return [...clean.matchAll(DROP_TABLE)].map((m) => m[1] ?? "?");
+  const names = new Set<string>();
+  for (const text of variants(sql))
+    for (const m of text.matchAll(DROP_TABLE)) names.add(m[1] ?? "?");
+  return [...names];
 }
 
 function checkDrops(): string[] {

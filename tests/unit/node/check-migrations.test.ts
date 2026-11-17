@@ -50,6 +50,20 @@ const evasions: [string, string][] = [
   ["RENAME without COLUMN", "ALTER TABLE widget RENAME used_col TO c2;"],
   ["RENAME COLUMN", "ALTER TABLE widget RENAME COLUMN used_col TO c2;"],
   ["quoted name", 'ALTER TABLE widget DROP COLUMN "used_col";'],
+  ["backtick quoted name", "ALTER TABLE widget DROP COLUMN `used_col`;"],
+  ["bracket quoted name", "ALTER TABLE widget DROP COLUMN [used_col];"],
+  ["tokens split across newlines", "ALTER TABLE widget\nDROP\nCOLUMN\nused_col;"],
+  ["comments between tokens", "ALTER TABLE widget DROP /* x */ COLUMN -- y\n used_col;"],
+  // Review round 3, defect 1 a-c.
+  ["single-quoted name", "ALTER TABLE widget DROP COLUMN 'used_col';"],
+  [
+    "'--' inside a string literal",
+    "CREATE TABLE t (v TEXT);\nINSERT INTO t VALUES('--'); ALTER TABLE widget DROP COLUMN used_col;",
+  ],
+  [
+    "'/*' and '*/' inside string literals",
+    "CREATE TABLE t (v TEXT);\nINSERT INTO t VALUES('/*'); ALTER TABLE widget DROP COLUMN used_col; INSERT INTO t VALUES('*/');",
+  ],
 ];
 for (const [label, sql] of evasions) {
   it(
@@ -71,6 +85,27 @@ it(
     const r = run(["--local-only", "--dir", dir, "--src", SRC]);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('"widget"');
+  },
+  T,
+);
+
+it(
+  "fails when src reads a renamed table with a schema prefix",
+  () => {
+    const dir = migrations(CREATE, "ALTER TABLE main.widget RENAME TO w2;");
+    const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stderr).toContain('"widget"');
+  },
+  T,
+);
+
+it(
+  "accepts a clean ADD COLUMN migration while src reads the table",
+  () => {
+    const dir = migrations(CREATE, "ALTER TABLE widget ADD COLUMN extra TEXT;");
+    const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status, r.stdout + r.stderr).toBe(0);
   },
   T,
 );
