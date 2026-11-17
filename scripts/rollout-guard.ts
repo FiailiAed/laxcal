@@ -31,31 +31,57 @@ export async function fetchSample(_versionId: string): Promise<Sample> {
   throw new Error("UNVERIFIED: metrics source not implemented (needs Cloudflare account)");
 }
 
+/** Integer >= 1, or null. Unset means the default of 10. */
+export function parseRounds(raw: string | undefined): number | null {
+  if (raw === undefined || raw === "") return 10;
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return n >= 1 ? n : null;
+}
+
+/** 0 healthy, 2 breach, no data, or bad configuration. Samples are judged after the loop too. */
+export async function runGuard(
+  rounds: number | null,
+  intervalMs: number,
+  fetcher: (versionId: string) => Promise<Sample>,
+  versionId: string,
+): Promise<number> {
+  if (rounds === null) {
+    console.error("BREACH: GUARD_ROUNDS must be an integer >= 1");
+    return 2;
+  }
+  const samples: Sample[] = [];
+  for (let i = 0; i < rounds; i++) {
+    try {
+      samples.push(await fetcher(versionId));
+    } catch (e) {
+      console.error(`BREACH: ${e instanceof Error ? e.message : String(e)}`);
+      return 2;
+    }
+    const early = judge(samples);
+    if (early && !early.startsWith("no data")) {
+      console.error(`BREACH: ${early}`);
+      return 2;
+    }
+    if (i < rounds - 1) await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  const breach = judge(samples);
+  if (breach) {
+    console.error(`BREACH: ${breach}`);
+    return 2;
+  }
+  console.log("rollout guard: healthy");
+  return 0;
+}
+
 async function main(): Promise<number> {
   const versionId = process.argv[2];
   if (!versionId) {
     console.error("usage: rollout-guard.ts <version-id>");
     return 2;
   }
-  const rounds = Number(process.env.GUARD_ROUNDS ?? 10);
   const intervalMs = Number(process.env.GUARD_INTERVAL_MS ?? 60_000);
-  const samples: Sample[] = [];
-  for (let i = 0; i < rounds; i++) {
-    try {
-      samples.push(await fetchSample(versionId));
-    } catch (e) {
-      console.error(`BREACH: ${e instanceof Error ? e.message : String(e)}`);
-      return 2;
-    }
-    const breach = judge(samples);
-    if (breach) {
-      console.error(`BREACH: ${breach}`);
-      return 2;
-    }
-    if (i < rounds - 1) await new Promise((r) => setTimeout(r, intervalMs));
-  }
-  console.log("rollout guard: healthy");
-  return 0;
+  return runGuard(parseRounds(process.env.GUARD_ROUNDS), intervalMs, fetchSample, versionId);
 }
 
 if (process.argv[1]?.endsWith("rollout-guard.ts")) process.exit(await main());
