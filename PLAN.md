@@ -1,6 +1,6 @@
 # LAXCAL build plan (agent format)
 
-version: 1.0
+version: 1.1
 date: 2026-11-16
 status: approved by Colin 2026-11-16
 human_source: https://claude.ai/artifact/P59zhYajuzM7sxXJ1Tiy56
@@ -34,7 +34,7 @@ Actors:
 
 ## 3. Hard constraints
 
-- C1. Every HTML response, with inlined CSS and script, is at most 14,000 bytes after Brotli (quality 11). CI warns above 12,000.
+- C1. Every HTML response, with inlined CSS and script, is at most 14,000 bytes after Brotli (quality 11). CI warns above 12,000. CI also reports the size at Brotli quality 4 (report only, see D13).
 - C2. Largest Contentful Paint is at most 1,000 ms under Lighthouse default mobile throttling. Cumulative Layout Shift is 0.
 - C3. Server time is at most 100 ms at p95. Budget: routing 5, D1 60 (at most 3 queries per page render), availability 10, render 10, headroom 15.
 - C4. Every page works with JavaScript disabled. Forms and links do all the work.
@@ -51,16 +51,20 @@ Actors:
 | --- | --- | --- |
 | D1 | Stack in section 5 | decided |
 | D2 | Stripe Connect direct charges on the trainer's account. Trainer is merchant of record. No application fee | decided |
-| D3 | Stripe's processing fee is deducted from the trainer's payout. The booker pays the listed price only | default, pending legal |
-| D4 | Repo name `laxcal`, private, on Colin's GitHub account for now | default, pending Colin |
+| D3 | Stripe's processing fee is deducted from the trainer's payout. The booker pays the listed price only | default, proceed per Colin 2026-11-16, pending legal |
+| D4 | Repo name `laxcal`, private, on Colin's GitHub account for now | decided 2026-11-16 |
 | D5 | License | undecided. See O4 |
-| D6 | `session_types.capacity` exists and may exceed 1 | default, pending Colin |
+| D6 | `session_types.capacity` exists and may exceed 1 | decided 2026-11-16 |
 | D7 | Default cancel cutoff 12 hours. Full refund before cutoff, none after. Trainer cancel always refunds in full | decided |
 | D8 | Booker is not added as a Google Calendar guest. LAXCAL sends its own email and .ics | decided |
 | D9 | LAXCAL is the record of bookings. Google edits never cancel or refund | decided |
 | D10 | Brand for 1822's own organization: #1BB1A7, #FFFFF9, #001822. Each organization sets its own theme | decided |
 | D11 | Every public page carries a "Powered by LAXCAL" footer link | decided |
 | D12 | No SMS in v1 | decided |
+| D13 | The C1 limit stays 14,000 bytes at Brotli quality 11. `scripts/budget.ts` also reports each page at quality 4 without failing. At G1 the Director measures real bytes on staging and Colin decides whether to tighten | decided 2026-11-16 |
+| D14 | Cloudflare has no built-in automatic rollback. The R3 rollback triggers are scripted in `deploy.yml` | decided 2026-11-16 |
+| D15 | Worker tests use `@cloudflare/vitest-plugin` (the renamed `@cloudflare/vitest-pool-workers`) with Vitest 4.1 or later | decided 2026-11-16 |
+| D16 | WP1 starts before the Cloudflare account exists. Its pull request is not merged until AC-1.4 is shown | decided 2026-11-16 |
 
 The payments adapter (section 9.4) MUST hide the charge type so D2 can change without touching routes.
 
@@ -75,7 +79,8 @@ The payments adapter (section 9.4) MUST hide the charge type so D2 can change wi
 - calendar: Google Calendar API v3 behind `CalendarProvider`
 - payments: Stripe API over `fetch` behind `PaymentProvider`. No Stripe SDK in the bundle unless it runs in Workers and review approves
 - email: Resend HTTP API behind `EmailProvider`
-- tests: Vitest with `@cloudflare/vitest-pool-workers`, Playwright, Lighthouse CI, axe
+- tests: Vitest 4.1 or later with `@cloudflare/vitest-plugin` (D15), Playwright, Lighthouse CI, axe
+- Node: 22.12 or later, locally and in CI (required by Wrangler 4)
 - lint and format: Biome
 - CI: GitHub Actions
 - forbidden: React, Next.js, Astro, Tailwind, shadcn/ui, Convex, Clerk, PostHog browser script, any ORM, any CSS framework
@@ -338,7 +343,7 @@ Pull request checks, in order. All required.
 Merge and release:
 - R1. `CODEOWNERS` requires Colin on `src/providers/payments/`, `src/routes/system/`, `src/platform/crypto*`, `src/domain/claim.ts`, `src/domain/booking-states.ts`, `migrations/`, `.github/`.
 - R2. Merge to `main`: apply migrations to staging, deploy staging, run the smoke spec.
-- R3. Production: GitHub environment `production` with Colin as the only reviewer. Apply migrations, then a gradual deployment at 10% for 10 minutes, then 100%. Automatic rollback if the error rate exceeds 1% or p95 server time exceeds 150 ms.
+- R3. Production: GitHub environment `production` with Colin as the only reviewer. Apply migrations, then a gradual deployment at 10% for 10 minutes, then 100%. Automatic rollback if the error rate exceeds 1% or p95 server time exceeds 150 ms, scripted in `deploy.yml` (D14).
 - R4. Pull requests from forks run checks 1 to 5 only.
 - R5. A red `main` stops all other work.
 - R6. Commit format: `<type>(WP<n>): <summary>`. One work package per branch, named `wp<n>-<slug>`.
@@ -508,5 +513,5 @@ Do not treat these as true until Research confirms them with a link opened that 
 - V1 Stripe keeps its processing fee on refunds.
 - V2 Google watch channel maximum lifetime.
 - V3 Resend free plan limits and idempotency key support.
-- V4 Cloudflare gradual deployment commands, Queues plan requirement, and D1 batch transaction semantics.
-- V5 Brotli quality available in the CI runner matches what Cloudflare serves.
+- V4 Cloudflare gradual deployment commands, Queues plan requirement, and D1 batch transaction semantics. Researched 2026-11-16, see `docs/decisions/2026-11-16-research-v4-v5.md`. Still open: D1 batch rollback must be proven by a test before WP7 relies on it.
+- V5 Brotli quality available in the CI runner matches what Cloudflare serves. Researched 2026-11-16: it does not match. See D13.
