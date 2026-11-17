@@ -1,6 +1,6 @@
 # LAXCAL build plan (agent format)
 
-version: 1.2
+version: 1.3
 date: 2026-11-16
 status: approved by Colin 2026-11-16
 human_source: https://claude.ai/artifact/P59zhYajuzM7sxXJ1Tiy56
@@ -66,6 +66,10 @@ Actors:
 | D15 | Worker tests use `@cloudflare/vitest-plugin` (the renamed `@cloudflare/vitest-pool-workers`) with Vitest 4.1 or later | decided 2026-11-16 |
 | D16 | WP1 starts before the Cloudflare account exists. Its pull request is not merged until AC-1.4 is shown | decided 2026-11-16 |
 | D17 | The license allowlist check (section 12, check 9) allows LGPL-2.1 and LGPL-3.0 licenses for packages that are dev-only in `package-lock.json`. Packages that ship in the Worker keep the strict allowlist | decided 2026-11-16 |
+| D18 | The `FiailiAed` GitHub account moves to GitHub Pro so the private repo has environments, environment secrets and branch protection. HUMAN | decided 2026-11-16 |
+| D19 | GitHub offers no required reviewers on a private personal repo. R3's approval is instead: the production job's first step fails unless `github.triggering_actor` is `FiailiAed`, and the `production` environment deploys from `main` only | decided 2026-11-16 |
+| D20 | Agents push and open pull requests from a second GitHub account, so Colin can approve them. Creating it is HUMAN. Until it exists, the Review agent's verdict is a comment and Colin merges by hand | decided 2026-11-16 |
+| D21 | CODEOWNERS also requires Colin on `scripts/`, `package.json`, `CODEOWNERS` and the check config files: `wrangler.jsonc`, `tsconfig.json`, `biome.json`, `vitest.config.ts`, `playwright.config.ts`, `lighthouserc.cjs`, `.gitleaks.toml` | decided 2026-11-16 |
 
 The payments adapter (section 9.4) MUST hide the charge type so D2 can change without touching routes.
 
@@ -342,9 +346,9 @@ Pull request checks, in order. All required.
 10. Review agent approval
 
 Merge and release:
-- R1. `CODEOWNERS` requires Colin on `src/providers/payments/`, `src/routes/system/`, `src/platform/crypto*`, `src/domain/claim.ts`, `src/domain/booking-states.ts`, `migrations/`, `.github/`.
+- R1. `CODEOWNERS` requires Colin on `src/providers/payments/`, `src/routes/system/`, `src/platform/crypto*`, `src/domain/claim.ts`, `src/domain/booking-states.ts`, `migrations/`, `.github/`, and the paths in D21.
 - R2. Merge to `main`: apply migrations to staging, deploy staging, run the smoke spec.
-- R3. Production: GitHub environment `production` with Colin as the only reviewer. Apply migrations, then a gradual deployment at 10% for 10 minutes, then 100%. Automatic rollback if the error rate exceeds 1% or p95 server time exceeds 150 ms, scripted in `deploy.yml` (D14).
+- R3. Production: GitHub environment `production`, limited to `main`, started only by Colin (enforced per D19). Apply migrations, then a gradual deployment at 10% for 10 minutes, then 100%. Automatic rollback if the error rate exceeds 1% or p95 server time exceeds 150 ms, scripted in `deploy.yml` (D14).
 - R4. Pull requests from forks run checks 1 to 5 only.
 - R5. A red `main` stops all other work.
 - R6. Commit format: `<type>(WP<n>): <summary>`. One work package per branch, named `wp<n>-<slug>`.

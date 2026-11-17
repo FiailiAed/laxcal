@@ -12,5 +12,13 @@ Colin approved the Director's recommended answers in one reply ("Yes, proceed").
 | D15 | Tests use `@cloudflare/vitest-plugin` with Vitest 4.1 or later | `@cloudflare/vitest-pool-workers` is deprecated and renamed |
 | D16 | WP1 starts before the Cloudflare account exists. Its pull request is not merged until AC-1.4 is shown | Checks 1 to 5 and 9 need no Cloudflare account |
 | D17 | LGPL-2.1 and LGPL-3.0 are allowed for dev-only packages. Shipped packages keep the strict allowlist. Colin: "Yes, dev-only" | The LGPL packages (`@img/sharp-*`, via `@cloudflare/vitest-plugin`) run only in tests. Review built the Worker bundle and found none of them in it |
+| D18 | Upgrade `FiailiAed` to GitHub Pro | GitHub docs: on Free, environments and environment secrets exist only for public repos |
+| D19 | Production approval is an actor check in the workflow plus a `main`-only environment | GitHub docs: required reviewers are only available for public repos on Free, Pro and Team |
+| D20 | A second GitHub account for agents | GitHub docs: pull request authors cannot approve their own pull requests |
+| D21 | CODEOWNERS extended to `scripts/`, `package.json`, `CODEOWNERS` and the check config files | A pull request could turn a check green by editing the check's own config |
+
+Colin approved D18 to D21 in one reply ("Yes, all four"). Sources:
+https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments
+https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews
 
 WP0 status on this date: H0.3 done (verified by the Director). H0.1, H0.2 and H0.4 not done.
