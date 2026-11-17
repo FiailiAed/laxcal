@@ -27,6 +27,8 @@ async function unregisteredHtmlRoutes(
   const seen = new Set<string>();
   for (const r of a.routes) {
     if (r.method !== "GET" && r.method !== "ALL") continue;
+    // `app.use("*", ...)` / `app.use(mw)` is middleware (method ALL, path * or /*), not a page.
+    if (r.method === "ALL" && (r.path === "*" || r.path === "/*")) continue;
     if (seen.has(r.path)) continue;
     seen.add(r.path);
     if (/[:*]/.test(r.path)) {
@@ -49,6 +51,16 @@ it("every HTML GET route of the app is listed in scripts/pages.ts", async () => 
 
 it("the detector catches an HTML route that is not registered", async () => {
   const bad = new Hono<{ Bindings: { DB: D1Database } }>();
+  // Catch-all middleware must be skipped, not reported as an unmatched pattern.
+  bad.use("*", async (_c, next) => {
+    await next();
+  });
+  bad.use(async (_c, next) => {
+    await next();
+  });
+  bad.use("/*", async (_c, next) => {
+    await next();
+  });
   bad.get("/secret", (c) => c.html("<p>x</p>"));
   bad.get("/text", (c) => c.text("x"));
   bad.get("/item/:id", (c) => c.html("<p>x</p>"));
@@ -56,4 +68,23 @@ it("the detector catches an HTML route that is not registered", async () => {
   expect(
     await unregisteredHtmlRoutes(bad, [{ path: "/secret" }, { path: "/item/1" }], env),
   ).toEqual([]);
+  // The middleware routes really are method ALL with path /* (Hono normalises "*"), so the skip
+  // is exercised.
+  expect(bad.routes.filter((r) => r.method === "ALL").map((r) => r.path)).toEqual([
+    "/*",
+    "/*",
+    "/*",
+  ]);
+});
+
+it("the middleware skip is narrow: a GET catch-all page and scoped middleware are still checked", async () => {
+  const a = new Hono<{ Bindings: { DB: D1Database } }>();
+  a.use("*", async (_c, next) => {
+    await next();
+  });
+  a.use("/admin/*", async (_c, next) => {
+    await next();
+  });
+  a.get("*", (c) => c.html("<p>404</p>"));
+  expect(await unregisteredHtmlRoutes(a, [], env)).toEqual(["/admin/* (pattern)", "/* (pattern)"]);
 });
