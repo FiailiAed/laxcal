@@ -1,7 +1,7 @@
 // Copyright 1822 LACROSSE LLC
 // Read version IDs for deploy.yml.
 //   upload-id <ndjson file>   -> version_id of the last "version-upload" entry
-//   current-id < json         -> id of the first version in `wrangler deployments status --json`
+//   current-id <json file>    -> id of the highest-percentage version in `wrangler deployments status --json`
 // UNVERIFIED against the docs: WRANGLER_OUTPUT_FILE_PATH and the "version-upload" entry shape were
 // read from the installed wrangler 4.163.0 source, not from developers.cloudflare.com. The
 // `deployments status --json` shape is a guess (searches for the first version_id or id string).
@@ -19,21 +19,29 @@ export function uploadId(ndjson: string): string {
   return id;
 }
 
-export function firstVersionId(json: unknown): string | undefined {
+type Candidate = { id: string; percentage: number };
+
+function collect(json: unknown, out: Candidate[]): void {
   if (Array.isArray(json)) {
-    for (const x of json) {
-      const r = firstVersionId(x);
-      if (r) return r;
-    }
+    for (const x of json) collect(x, out);
   } else if (json && typeof json === "object") {
     const o = json as Record<string, unknown>;
-    for (const k of ["version_id", "VersionId"]) if (typeof o[k] === "string") return o[k];
-    for (const v of Object.values(o)) {
-      const r = firstVersionId(v);
-      if (r) return r;
+    const id = typeof o.version_id === "string" ? o.version_id : undefined;
+    if (id) {
+      out.push({ id, percentage: typeof o.percentage === "number" ? o.percentage : 0 });
+    } else {
+      for (const v of Object.values(o)) collect(v, out);
     }
   }
-  return undefined;
+}
+
+/** The version carrying the most traffic (ties: first listed). That is the rollback target. */
+export function firstVersionId(json: unknown): string | undefined {
+  const found: Candidate[] = [];
+  collect(json, found);
+  let best: Candidate | undefined;
+  for (const c of found) if (!best || c.percentage > best.percentage) best = c;
+  return best?.id;
 }
 
 if (process.argv[1]?.endsWith("wrangler-output.ts")) {

@@ -15,3 +15,13 @@ it("finds a nested version id", () => {
   expect(firstVersionId({ versions: [{ version_id: "x" }] })).toBe("x");
   expect(firstVersionId({})).toBeUndefined();
 });
+
+it("rollback target is the version with the highest percentage, not the first", () => {
+  const status = {
+    versions: [
+      { version_id: "small", percentage: 10 },
+      { version_id: "big", percentage: 90 },
+    ],
+  };
+  expect(firstVersionId(status)).toBe("big");
+});

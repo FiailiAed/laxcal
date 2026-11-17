@@ -46,6 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     concurrency: production
+    # 10 min guard plus uploads, with room left for the rollback steps.
+    timeout-minutes: 45
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -65,10 +67,13 @@ jobs:
       - run: npx wrangler d1 migrations apply laxcal-production --remote --env production
       - name: Record the current version (rollback target)
         # UNVERIFIED: the JSON shape of `deployments status --json`; scripts/wrangler-output.ts
-        # searches for the first version_id. Confirm against a real account (H0.2).
+        # takes the version with the highest percentage. Confirm against a real account (H0.2).
         run: |
+          set -euo pipefail
           npx wrangler deployments status --json --env production > current.json
-          echo "OLD=$(node --experimental-strip-types scripts/wrangler-output.ts current-id current.json)" >> "$GITHUB_ENV"
+          OLD=$(node --experimental-strip-types scripts/wrangler-output.ts current-id current.json)
+          [ -n "$OLD" ] || { echo "::error::could not determine the current version"; exit 1; }
+          echo "OLD=$OLD" >> "$GITHUB_ENV"
       - name: Upload the new version (not live yet)
         # UNVERIFIED against the docs: WRANGLER_OUTPUT_FILE_PATH and the "version-upload" entry were
         # read from the installed wrangler 4.163.0 source. Docs checked: versions-and-deployments/
@@ -76,22 +81,50 @@ jobs:
         env:
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-out.ndjson
         run: |
+          set -euo pipefail
           npx wrangler versions upload --env production --tag "$GITHUB_SHA"
-          echo "NEW=$(node --experimental-strip-types scripts/wrangler-output.ts upload-id "$WRANGLER_OUTPUT_FILE_PATH")" >> "$GITHUB_ENV"
+          NEW=$(node --experimental-strip-types scripts/wrangler-output.ts upload-id "$WRANGLER_OUTPUT_FILE_PATH")
+          [ -n "$NEW" ] || { echo "::error::could not determine the new version"; exit 1; }
+          echo "NEW=$NEW" >> "$GITHUB_ENV"
       - name: Gradual deployment at 10 percent
+        id: split
         # `NEW@10% OLD@90% -y` is documented at
         # https://developers.cloudflare.com/workers/configuration/versions-and-deployments/gradual-deployments/
         run: npx wrangler versions deploy "$NEW@10%" "$OLD@90%" -y --env production
       - name: Rollout guard (10 minutes, exit 2 on breach)
         id: guard
-        continue-on-error: true
         run: node --experimental-strip-types scripts/rollout-guard.ts "$NEW"
-      - name: Automatic rollback on breach
-        if: steps.guard.outcome == 'failure'
-        run: |
-          npx wrangler rollback "$OLD" --message "auto: guard breach" -y --env production
-          echo "::error::Rollout guard breached or had no data; rolled back to $OLD"
-          exit 1
       - name: Promote to 100 percent
+        id: promote
         # UNVERIFIED: the single-version `NEW@100%` form is not confirmed in the docs.
         run: npx wrangler versions deploy "$NEW@100%" -y --env production
+      # Runs whenever the split was started and the promotion did not succeed: guard breach, no
+      # data, a failed or cancelled step, or a timeout. Production must never stay at 10/90.
+      - name: Automatic rollback
+        if: ${{ always() && steps.split.outcome != 'skipped' && steps.promote.outcome != 'success' }}
+        run: |
+          set -u
+          if [ -z "${OLD:-}" ]; then
+            echo "::error::no rollback target recorded; roll back by hand NOW"
+            exit 1
+          fi
+          done_ok=0
+          for i in 1 2 3; do
+            if npx wrangler rollback "$OLD" --message "auto: guard breach or failed rollout" -y --env production; then
+              done_ok=1; break
+            fi
+            sleep 10
+          done
+          if [ "$done_ok" -ne 1 ]; then
+            echo "::warning::wrangler rollback failed 3 times; deploying OLD at 100 percent"
+            for i in 1 2 3; do
+              if npx wrangler versions deploy "$OLD@100%" -y --env production; then done_ok=1; break; fi
+              sleep 10
+            done
+          fi
+          if [ "$done_ok" -ne 1 ]; then
+            echo "::error::ROLLBACK FAILED. Production may be split between $NEW and $OLD. Act now."
+            exit 1
+          fi
+          echo "::error::Rolled back to $OLD; failing the job on purpose"
+          exit 1
