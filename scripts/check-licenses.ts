@@ -1,9 +1,10 @@
 // Copyright 1822 LACROSSE LLC
 // Check 9 (second half): every package in package-lock.json (including nested installs and
 // platform-specific optional ones) has an allowlisted license. Unknown licenses fail.
+// D17: packages marked `"dev": true` in the lockfile may also use LGPL (DEV_ONLY_ALLOW).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { allowed } from "./lib/licenses.ts";
+import { allowedFor, isDevOnly } from "./lib/licenses.ts";
 
 type Entry = { version?: string; license?: unknown; licenses?: unknown; link?: boolean };
 
@@ -36,11 +37,16 @@ for (const [path, entry] of Object.entries(lock.packages)) {
       lic = licenseOf(JSON.parse(readFileSync(installed, "utf8")) as Entry);
     }
   }
-  if (!allowed(lic)) bad.push(`${path}@${entry.version ?? "?"}: ${lic}`);
+  const dev = isDevOnly(entry);
+  if (!allowedFor(lic, dev)) {
+    bad.push(`${path}@${entry.version ?? "?"}: ${lic} ${dev ? "(dev-only)" : "(ships)"}`);
+  }
 }
 if (bad.length > 0) {
   console.error("FAIL: licenses outside the allowlist:");
   for (const b of bad) console.error(`  ${b}`);
   process.exit(1);
 }
-console.log(`OK: ${count} lockfile packages, all licenses on the allowlist`);
+console.log(
+  `OK: ${count} lockfile packages, all licenses on the allowlist (dev-only: plus LGPL, D17)`,
+);
