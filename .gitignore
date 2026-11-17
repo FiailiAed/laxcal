@@ -1,0 +1,10 @@
+node_modules
+.wrangler
+coverage
+.dev.vars*
+playwright-report
+test-results
+.lighthouseci
+budget-report.json
+budget-table.md
+main-budget-report.json
