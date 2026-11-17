@@ -1,0 +1,47 @@
+// Copyright 1822 LACROSSE LLC
+// Bindings are not inherited by environments in Wrangler, so each is repeated per environment.
+// Top level = local development only. No queues or crons yet.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "laxcal",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-16",
+  "preview_urls": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "laxcal-local",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "env": {
+    "staging": {
+      "name": "laxcal-staging",
+      "preview_urls": true,
+      "routes": [{ "pattern": "staging.laxcal.co", "custom_domain": true }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "laxcal-staging",
+          // PLACEHOLDER: Colin fills in the real ID after `wrangler d1 create laxcal-staging`.
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ]
+    },
+    "production": {
+      "name": "laxcal-production",
+      "routes": [{ "pattern": "laxcal.co", "custom_domain": true }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "laxcal-production",
+          // PLACEHOLDER: Colin fills in the real ID after `wrangler d1 create laxcal-production`.
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
+  }
+}
