@@ -20,6 +20,7 @@
 //  - The diff uses `wrangler d1 execute --file` on all files concatenated; `migrations apply` (run
 //    separately, below) is the proof that they apply as migrations.
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -177,8 +178,10 @@ function configFor(tmp: string): string {
 
 // Verified against local D1 (wrangler 4.163.0): `d1 execute --local --json --file` returns one
 // result object per statement, and pragma_table_info() is accepted. Each snapshot starts with a
-// marker row so it can be told apart from SELECTs inside the migrations themselves.
-const SNAP = "#laxcal-snapshot";
+// marker row so it can be told apart from SELECTs inside the migrations themselves. The marker is
+// random per run, so a migration cannot forge a snapshot row; one swallowed by an open comment
+// then trips the snapshot count check.
+const SNAP = `#laxcal-snapshot-${randomUUID()}`;
 const SCHEMA_QUERY =
   `SELECT '${SNAP}' AS tbl, '' AS col UNION ALL ` +
   "SELECT m.name AS tbl, p.name AS col FROM sqlite_master m JOIN pragma_table_info(m.name) p " +

@@ -262,3 +262,20 @@ test(
   },
   T,
 );
+
+// Review round 5.
+const OLD_SNAP = (n: number) =>
+  `SELECT '#laxcal-snapshot' AS tbl, '' AS col UNION ALL SELECT 'widget', 'id' UNION ALL SELECT 'widget', 'used_col' UNION ALL SELECT 'widget', 'other' -- forged ${n}\n;`;
+
+test(
+  "a forged snapshot plus an unterminated comment cannot hide a drop",
+  async () => {
+    // Text patterns are evaded (no space before the quote); the forged rows imitate the old fixed
+    // marker and the open /* swallows the real snapshot. The random marker makes the count fail.
+    const dir = migrations(CREATE, `ALTER TABLE widget DROP"used_col";\n${OLD_SNAP(1)}\n/*`);
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stderr).toContain("schema snapshots");
+  },
+  T,
+);
