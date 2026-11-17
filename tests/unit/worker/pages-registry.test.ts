@@ -28,6 +28,7 @@ async function unregisteredHtmlRoutes(
   for (const r of a.routes) {
     if (r.method !== "GET" && r.method !== "ALL") continue;
     // `app.use("*", ...)` / `app.use(mw)` is middleware (method ALL, path * or /*), not a page.
+    // An `app.all("*", …)` HTML page is skipped by this rule too, so never serve pages that way.
     if (r.method === "ALL" && (r.path === "*" || r.path === "/*")) continue;
     if (seen.has(r.path)) continue;
     seen.add(r.path);
