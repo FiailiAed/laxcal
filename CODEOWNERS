@@ -1,0 +1,7 @@
+/src/providers/payments/ @FiailiAed
+/src/routes/system/ @FiailiAed
+/src/platform/crypto* @FiailiAed
+/src/domain/claim.ts @FiailiAed
+/src/domain/booking-states.ts @FiailiAed
+/migrations/ @FiailiAed
+/.github/ @FiailiAed
