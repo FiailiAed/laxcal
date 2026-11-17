@@ -109,6 +109,21 @@ it("every production step has its own timeout and the job timeout exceeds their 
   expect(Number(jobTimeout?.[1])).toBeGreaterThan(sum);
 });
 
+it("every wrangler call in the rollback step is capped with timeout", () => {
+  const job = jobBlock(read(".github/workflows/deploy.yml"), "production");
+  const step = job.split(/^ {6}- /m).find((s) => s.startsWith("name: Automatic rollback")) ?? "";
+  // Only the run script counts; echo lines may mention wrangler in their text.
+  const script = step.split(/^ {8}run: \|$/m)[1] ?? "";
+  const lines = script.split("\n").filter((l) => /\bwrangler\b/.test(l) && !/^\s*echo\b/.test(l));
+  expect(lines.length, "rollback and fallback calls").toBeGreaterThanOrEqual(2);
+  for (const l of lines) {
+    // Every wrangler occurrence on the line must be directly preceded by `timeout [-k N] N npx`.
+    const all = l.match(/\bwrangler\b/g)?.length ?? 0;
+    const capped = l.match(/\btimeout\s+(?:-k\s+\d+\s+)?\d+\s+npx wrangler\b/g)?.length ?? 0;
+    expect(capped, `uncapped wrangler call: ${l.trim()}`).toBe(all);
+  }
+});
+
 it("ci.yml has the ten check job names", () => {
   const ci = read(".github/workflows/ci.yml");
   for (const n of [
