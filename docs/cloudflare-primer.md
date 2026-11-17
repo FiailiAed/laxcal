@@ -26,3 +26,5 @@ Wrangler is Cloudflare's command line tool.
 6. `wrangler d1 migrations create DB NAME` makes the next empty migration file in `migrations/`.
 7. `wrangler d1 migrations apply DB` runs migrations that have not run yet. Add `--local` for your machine or `--remote` for a deployed database.
 8. `wrangler d1 execute DB --command "SELECT 1"` runs one SQL statement or a file (`--file`), locally with `--local`.
+
+The production deploy workflow also runs `wrangler versions upload`, `wrangler versions deploy` and `wrangler rollback`. A person approves it; agents never run it.

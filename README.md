@@ -4,9 +4,10 @@ One Cloudflare Worker: TypeScript, Hono, D1, Wrangler.
 
 ## Local setup
 
+Needs Node 22.12 or later; `.nvmrc` pins 22.17.0 (nvm users run `nvm use` first).
+
 ```sh
 git clone https://github.com/FiailiAed/laxcal && cd laxcal
-nvm use
 npm ci
 npm test
 npx wrangler dev
