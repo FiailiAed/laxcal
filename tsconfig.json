@@ -13,6 +13,7 @@
     "skipLibCheck": true,
     "types": ["node"],
     "isolatedModules": true,
+    "resolveJsonModule": true,
     "verbatimModuleSyntax": true
   },
   "include": ["src", "scripts", "tests", "*.ts", "playwright.config.ts"]
