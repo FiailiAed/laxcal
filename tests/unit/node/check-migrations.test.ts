@@ -294,3 +294,18 @@ test(
   },
   T,
 );
+
+test(
+  "dropping a VIRTUAL generated column src reads fails",
+  async () => {
+    // pragma_table_info does not list generated columns; table_xinfo does.
+    const dir = migrations(
+      "CREATE TABLE widget (id INTEGER PRIMARY KEY, a INTEGER, used_col INTEGER GENERATED ALWAYS AS (a + 1) VIRTUAL);",
+      'ALTER TABLE widget DROP"used_col";',
+    );
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stderr).toContain('"widget.used_col" disappears');
+  },
+  T,
+);

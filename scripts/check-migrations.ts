@@ -177,14 +177,15 @@ function configFor(tmp: string): string {
 }
 
 // Verified against local D1 (wrangler 4.163.0): `d1 execute --local --json --file` returns one
-// result object per statement, and pragma_table_info() is accepted. Each snapshot starts with a
+// result object per statement, and pragma_table_xinfo() is accepted. Each snapshot starts with a
 // marker row so it can be told apart from SELECTs inside the migrations themselves. The marker is
 // random per run, so a migration cannot forge a snapshot row; one swallowed by an open comment
 // then trips the snapshot count check.
 const SNAP = `#laxcal-snapshot-${randomUUID()}`;
 const SCHEMA_QUERY =
   `SELECT '${SNAP}' AS tbl, '' AS col UNION ALL ` +
-  "SELECT m.name AS tbl, p.name AS col FROM sqlite_master m JOIN pragma_table_info(m.name) p " +
+  // table_xinfo, not table_info: it also lists generated and hidden columns (verified in local D1).
+  "SELECT m.name AS tbl, p.name AS col FROM sqlite_master m JOIN pragma_table_xinfo(m.name) p " +
   // substr(), not LIKE: in LIKE '_' is a wildcard, so '_cf_%' would also skip e.g. xcfwidget.
   "WHERE m.type='table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_' " +
   "AND m.name <> 'd1_migrations';";
