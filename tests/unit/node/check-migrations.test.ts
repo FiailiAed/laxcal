@@ -1,5 +1,5 @@
 // Copyright 1822 LACROSSE LLC
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,11 +8,33 @@ import { expect, it } from "vitest";
 const SRC = "tests/fixtures/src-reads-used_col";
 const CREATE = "CREATE TABLE widget (id INTEGER PRIMARY KEY, used_col TEXT, other TEXT);\n";
 
-const run = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
-  spawnSync("node", ["--experimental-strip-types", "scripts/check-migrations.ts", ...args], {
-    encoding: "utf8",
-    env,
+type Result = { status: number | null; stdout: string; stderr: string };
+
+/** Async so the cases can run concurrently: each one starts wrangler (seconds) in its own temp dirs. */
+const run = (args: string[], env: NodeJS.ProcessEnv = process.env): Promise<Result> =>
+  new Promise((done, fail) => {
+    const p = spawn(
+      "node",
+      ["--experimental-strip-types", "scripts/check-migrations.ts", ...args],
+      {
+        env,
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (b: Buffer) => {
+      stdout += b.toString();
+    });
+    p.stderr.on("data", (b: Buffer) => {
+      stderr += b.toString();
+    });
+    p.on("error", fail);
+    p.on("close", (status) => done({ status, stdout, stderr }));
   });
+
+// Every case writes its own migrations folder and the script uses its own temp D1, so sharing
+// nothing and running concurrently is sound.
+const test = it.concurrent;
 
 /** Writes a throwaway migrations folder (nothing is committed). */
 function migrations(...files: string[]): string {
@@ -25,19 +47,19 @@ function migrations(...files: string[]): string {
 
 const T = 60_000;
 
-it(
+test(
   "accepts a clean migrations folder",
-  () => {
-    const r = run(["--local-only", "--dir", "tests/fixtures/migrations-ok"]);
+  async () => {
+    const r = await run(["--local-only", "--dir", "tests/fixtures/migrations-ok"]);
     expect(r.status, r.stderr).toBe(0);
   },
   T,
 );
 
-it(
+test(
   "rejects a migration that drops a column src reads",
-  () => {
-    const r = run(["--local-only", "--dir", "tests/fixtures/migrations-drop", "--src", SRC]);
+  async () => {
+    const r = await run(["--local-only", "--dir", "tests/fixtures/migrations-drop", "--src", SRC]);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("used_col");
   },
@@ -66,11 +88,11 @@ const evasions: [string, string][] = [
   ],
 ];
 for (const [label, sql] of evasions) {
-  it(
+  test(
     `fails when src reads the column: ${label}`,
-    () => {
+    async () => {
       const dir = migrations(CREATE, sql);
-      const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+      const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
       expect(r.status, r.stdout + r.stderr).toBe(1);
       expect(r.stderr.toLowerCase()).toContain("used_col");
     },
@@ -78,82 +100,165 @@ for (const [label, sql] of evasions) {
   );
 }
 
-it(
+test(
   "fails when src reads a renamed table",
-  () => {
+  async () => {
     const dir = migrations(CREATE, "ALTER TABLE widget RENAME TO widget_old;");
-    const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('"widget"');
   },
   T,
 );
 
-it(
+test(
   "fails when src reads a renamed table with a schema prefix",
-  () => {
+  async () => {
     const dir = migrations(CREATE, "ALTER TABLE main.widget RENAME TO w2;");
-    const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
     expect(r.status, r.stdout + r.stderr).toBe(1);
     expect(r.stderr).toContain('"widget"');
   },
   T,
 );
 
-it(
+test(
   "accepts a clean ADD COLUMN migration while src reads the table",
-  () => {
+  async () => {
     const dir = migrations(CREATE, "ALTER TABLE widget ADD COLUMN extra TEXT;");
-    const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
     expect(r.status, r.stdout + r.stderr).toBe(0);
   },
   T,
 );
 
-it(
+test(
   "ignores destructive words inside comments",
-  () => {
+  async () => {
     const dir = migrations(
       CREATE,
       "-- ALTER TABLE widget DROP COLUMN used_col;\n/* ALTER TABLE widget DROP used_col; */\nSELECT 1;",
     );
-    const r = run(["--local-only", "--dir", dir, "--src", SRC]);
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
     expect(r.status, r.stderr).toBe(0);
   },
   T,
 );
 
-it(
+test(
   "fails closed on DROP TABLE and asks for a human",
-  () => {
+  async () => {
     const dir = migrations(CREATE, "DROP TABLE widget;");
-    const r = run(["--local-only", "--dir", dir, "--src", "tests/fixtures/migrations-ok"]);
+    const r = await run(["--local-only", "--dir", dir, "--src", "tests/fixtures/migrations-ok"]);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("a human must confirm");
   },
   T,
 );
 
-it(
+test(
   "applies the --dir migrations: invalid SQL fails the check",
-  () => {
+  async () => {
     const dir = migrations("THIS IS NOT SQL;");
-    const r = run(["--local-only", "--dir", dir, "--src", "tests/fixtures/migrations-ok"]);
+    const r = await run(["--local-only", "--dir", dir, "--src", "tests/fixtures/migrations-ok"]);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("FAIL");
   },
   T,
 );
 
-it(
+test(
   "without --local-only and without a token prints NOT RUN and fails",
-  () => {
-    const r = run(["--dir", "tests/fixtures/migrations-ok"], {
+  async () => {
+    const r = await run(["--dir", "tests/fixtures/migrations-ok"], {
       ...process.env,
       CLOUDFLARE_API_TOKEN: "",
     });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("NOT RUN: staging schema check needs Cloudflare secrets (H0.2)");
+  },
+  T,
+);
+
+// Review round 4: no whitespace between a keyword and a quoted name. SQLite applies all of these;
+// the text patterns missed them, the schema diff (primary detector) sees the effect.
+const noSpace: [string, string, string][] = [
+  [
+    'DROP COLUMN"name"',
+    'ALTER TABLE widget DROP COLUMN"used_col";',
+    '"widget.used_col" disappears',
+  ],
+  ['DROP"name"', 'ALTER TABLE widget DROP"used_col";', '"widget.used_col" disappears'],
+  [
+    'RENAME COLUMN"name"TO',
+    'ALTER TABLE widget RENAME COLUMN"used_col"TO z;',
+    '"widget.used_col" disappears',
+  ],
+  ['ALTER TABLE"name"RENAME', 'ALTER TABLE"widget"RENAME TO w2;', 'table "widget" disappears'],
+  ['DROP TABLE"name"', 'DROP TABLE"widget";', 'table "widget" disappears'],
+];
+for (const [label, sql, finding] of noSpace) {
+  test(
+    `schema diff catches ${label}`,
+    async () => {
+      const dir = migrations(CREATE, sql);
+      const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
+      expect(r.status, r.stdout + r.stderr).toBe(1);
+      expect(r.stderr).toContain(finding);
+    },
+    T,
+  );
+}
+
+test(
+  "schema diff catches a table rebuild that silently loses a column src reads",
+  async () => {
+    const dir = migrations(
+      CREATE,
+      [
+        "CREATE TABLE widget_new (id INTEGER PRIMARY KEY, other TEXT);",
+        "INSERT INTO widget_new (id, other) SELECT id, other FROM widget;",
+        "DROP TABLE widget;",
+        "ALTER TABLE widget_new RENAME TO widget;",
+      ].join("\n"),
+    );
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    // The diff names the lost column; the text rule only asks a human about the DROP TABLE.
+    expect(r.stderr).toContain('column "widget.used_col" disappears (schema diff)');
+  },
+  T,
+);
+
+test(
+  "drop and re-add of the same column: the schema diff passes it, the text rule still fails it",
+  async () => {
+    // The name still exists after the file, so the diff reports nothing (its stated limitation:
+    // names only, data loss is not seen). The secondary text detector still flags the DROP, and it
+    // is kept so nothing caught before the diff is lost; the overall result is therefore exit 1.
+    const dir = migrations(
+      CREATE,
+      "ALTER TABLE widget DROP COLUMN used_col;\nALTER TABLE widget ADD COLUMN used_col TEXT;",
+    );
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.stderr).not.toContain("schema diff");
+    expect(r.stderr).toContain('drops/renames "used_col"');
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+  },
+  T,
+);
+
+test(
+  "schema diff alone passes a drop and re-add the text rule cannot see",
+  async () => {
+    // Same effect as above but spelled so the text patterns miss it (no space before the quote):
+    // proves the diff by itself lets an unchanged column-name set through.
+    const dir = migrations(
+      CREATE,
+      'ALTER TABLE widget DROP"used_col";\nALTER TABLE widget ADD COLUMN used_col TEXT;',
+    );
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status, r.stdout + r.stderr).toBe(0);
   },
   T,
 );

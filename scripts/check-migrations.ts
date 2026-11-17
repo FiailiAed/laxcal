@@ -3,6 +3,22 @@
 // migration drops or renames a column/table that src/ reads.
 // Flags: --dir <migrations dir> --src <src dir> --local-only
 //   --local-only skips the staging schema check. Only the npm script passes it; CI never does.
+//
+// Primary detector: the schema DIFF. Every migration is executed in order in a throwaway local D1
+// and the (table, column) list is read before and after each file. A column that disappears is a
+// removal (dropped or renamed) and fails if src names it; a table that disappears always fails
+// closed for a human. Secondary detector: the SQL text patterns below, unioned with the diff.
+//
+// Residual limitations:
+//  - Only names are compared. A file that drops and re-adds a column with the same name, or
+//    changes its type, passes even though data is lost.
+//  - Tables only: views, indexes and triggers are not diffed.
+//  - Runs on an EMPTY database, so data-dependent failures are not seen here; the diff also does
+//    not run against the staging schema (the staging step below only checks that migrations apply).
+//  - "src reads a column" is a case-insensitive whole-word text match over src/**/*.ts(x); a
+//    name built at runtime (string concatenation) is missed.
+//  - The diff uses `wrangler d1 execute --file` on all files concatenated; `migrations apply` (run
+//    separately, below) is the proof that they apply as migrations.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,16 +117,21 @@ function dropTables(sql: string): string[] {
   return [...names];
 }
 
+const srcText = walk(srcDir)
+  .filter((f) => /\.tsx?$/.test(f))
+  .map((f) => readFileSync(f, "utf8"))
+  .join("\n");
+
+function srcReads(name: string): boolean {
+  return new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(srcText);
+}
+
 function checkDrops(): string[] {
-  const srcText = walk(srcDir)
-    .filter((f) => /\.tsx?$/.test(f))
-    .map((f) => readFileSync(f, "utf8"))
-    .join("\n");
   const problems: string[] = [];
   for (const f of sqlFiles) {
     const sql = readFileSync(join(dir, f), "utf8");
     for (const name of destructiveNames(sql)) {
-      if (new RegExp(`\\b${name}\\b`, "i").test(srcText)) {
+      if (srcReads(name)) {
         problems.push(`${f}: drops/renames "${name}" which is read in ${srcDir}/`);
       }
     }
@@ -152,6 +173,92 @@ function configFor(tmp: string): string {
     }),
   );
   return path;
+}
+
+// Verified against local D1 (wrangler 4.163.0): `d1 execute --local --json --file` returns one
+// result object per statement, and pragma_table_info() is accepted. Each snapshot starts with a
+// marker row so it can be told apart from SELECTs inside the migrations themselves.
+const SNAP = "#laxcal-snapshot";
+const SCHEMA_QUERY =
+  `SELECT '${SNAP}' AS tbl, '' AS col UNION ALL ` +
+  "SELECT m.name AS tbl, p.name AS col FROM sqlite_master m JOIN pragma_table_info(m.name) p " +
+  "WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_cf_%' " +
+  "AND m.name <> 'd1_migrations';";
+
+type Schema = Map<string, Set<string>>;
+
+function snapshots(output: string): Schema[] {
+  const results = JSON.parse(output) as { results?: { tbl?: unknown; col?: unknown }[] }[];
+  const snaps: Schema[] = [];
+  for (const r of results) {
+    const rows = r.results ?? [];
+    if (rows[0]?.tbl !== SNAP) continue;
+    const s: Schema = new Map();
+    for (const row of rows.slice(1)) {
+      const t = String(row.tbl).toLowerCase();
+      if (!s.has(t)) s.set(t, new Set());
+      s.get(t)?.add(String(row.col).toLowerCase());
+    }
+    snaps.push(s);
+  }
+  return snaps;
+}
+
+/** Removals found by executing each migration in an empty local D1 and diffing the schema. */
+function schemaDiff(): string[] {
+  const tmp = mkdtempSync(join(tmpdir(), "laxcal-diff-"));
+  try {
+    const parts = [SCHEMA_QUERY];
+    // The newline before ';' closes a trailing `--` comment; an empty statement is harmless.
+    for (const f of sqlFiles) parts.push(readFileSync(join(dir, f), "utf8"), "\n;", SCHEMA_QUERY);
+    const file = join(tmp, "all.sql");
+    writeFileSync(file, parts.join("\n"));
+    const out = wrangler([
+      "d1",
+      "execute",
+      "DB",
+      "--local",
+      "--config",
+      configFor(tmp),
+      "--persist-to",
+      join(tmp, "state"),
+      "--json",
+      "--file",
+      file,
+    ]);
+    const snaps = snapshots(out);
+    // FAIL CLOSED: a missing snapshot (e.g. an unterminated comment swallowed one) means the
+    // diff cannot be trusted.
+    if (snaps.length !== sqlFiles.length + 1) {
+      return [
+        `schema diff: expected ${sqlFiles.length + 1} schema snapshots, got ${snaps.length}; a human must confirm`,
+      ];
+    }
+    const problems: string[] = [];
+    sqlFiles.forEach((f, i) => {
+      const before = snaps[i] as Schema;
+      const after = snaps[i + 1] as Schema;
+      for (const [table, cols] of before) {
+        const now = after.get(table);
+        if (!now) {
+          problems.push(
+            `${f}: table "${table}" disappears (dropped or renamed): a human must confirm no column src reads is lost`,
+          );
+          continue;
+        }
+        for (const c of cols) {
+          if (!now.has(c) && srcReads(c)) {
+            problems.push(
+              `${f}: column "${table}.${c}" disappears (schema diff) and "${c}" is read in ${srcDir}/`,
+            );
+          }
+        }
+      }
+    });
+    return problems;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 function applyToEmptyLocal(): void {
@@ -218,7 +325,14 @@ function applyToStagingSchema(): void {
 }
 
 try {
+  // Union of the secondary text patterns and the primary schema diff.
   const problems = checkDrops();
+  try {
+    problems.push(...schemaDiff());
+  } catch (e) {
+    const err = e as { stderr?: string; message?: string };
+    problems.push(`schema diff could not run: ${err.stderr ?? err.message ?? String(e)}`);
+  }
   if (problems.length > 0) {
     for (const p of problems) console.error(`FAIL: ${p}`);
     process.exit(1);
