@@ -185,7 +185,8 @@ const SNAP = `#laxcal-snapshot-${randomUUID()}`;
 const SCHEMA_QUERY =
   `SELECT '${SNAP}' AS tbl, '' AS col UNION ALL ` +
   "SELECT m.name AS tbl, p.name AS col FROM sqlite_master m JOIN pragma_table_info(m.name) p " +
-  "WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_cf_%' " +
+  // substr(), not LIKE: in LIKE '_' is a wildcard, so '_cf_%' would also skip e.g. xcfwidget.
+  "WHERE m.type='table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_' " +
   "AND m.name <> 'd1_migrations';";
 
 type Schema = Map<string, Set<string>>;

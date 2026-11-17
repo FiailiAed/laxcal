@@ -279,3 +279,18 @@ test(
   },
   T,
 );
+
+test(
+  "a table whose name only looks like _cf_% under LIKE wildcards is still diffed",
+  async () => {
+    // "xcfwidget" matches LIKE '_cf_%' ('_' = any character); it is a normal table.
+    const dir = migrations(
+      "CREATE TABLE xcfwidget (id INTEGER PRIMARY KEY, used_col TEXT);",
+      'ALTER TABLE xcfwidget DROP"used_col";',
+    );
+    const r = await run(["--local-only", "--dir", dir, "--src", SRC]);
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stderr).toContain('"xcfwidget.used_col" disappears');
+  },
+  T,
+);
