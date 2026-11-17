@@ -339,8 +339,10 @@ try {
   try {
     problems.push(...schemaDiff());
   } catch (e) {
-    const err = e as { stderr?: string; message?: string };
-    problems.push(`schema diff could not run: ${err.stderr ?? err.message ?? String(e)}`);
+    const err = e as { stderr?: string; stdout?: string; message?: string };
+    problems.push(
+      `schema diff could not run: ${err.stderr || err.stdout || err.message || String(e)}`,
+    );
   }
   if (problems.length > 0) {
     for (const p of problems) console.error(`FAIL: ${p}`);
@@ -357,7 +359,7 @@ try {
     console.log("SKIPPED staging schema check (--local-only)");
   }
 } catch (e) {
-  const err = e as { stderr?: string; message?: string };
-  console.error(`FAIL: ${err.stderr ?? err.message ?? String(e)}`);
+  const err = e as { stderr?: string; stdout?: string; message?: string };
+  console.error(`FAIL: ${err.stderr || err.stdout || err.message || String(e)}`);
   process.exit(1);
 }

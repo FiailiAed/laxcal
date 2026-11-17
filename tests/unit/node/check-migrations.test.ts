@@ -163,6 +163,8 @@ test(
     const r = await run(["--local-only", "--dir", dir, "--src", "tests/fixtures/migrations-ok"]);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("FAIL");
+    // The reason is printed, not just the prefix (wrangler --json puts it on stdout).
+    expect(r.stderr).toMatch(/schema diff could not run: [\s\S]*syntax error/);
   },
   T,
 );

@@ -111,8 +111,13 @@ it("every production step has its own timeout and the job timeout exceeds their 
 
 /** Number of wrangler mentions on a shell line, outside echoed text, not preceded by `timeout`. */
 function uncappedWrangler(line: string): number {
-  // Drop only the echoed text: quoted strings or words up to the next ; & | separator.
-  const code = line.replace(/\becho\s+(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^;&|"'])*/g, "");
+  // Drop only the echoed text: quoted strings or words up to the next ; & | separator. A line with
+  // command substitution ($( ) or backticks, even inside double quotes) runs code from inside the
+  // echo, so it is not stripped at all (fail closed).
+  const substitutes = /\$\(|`/.test(line);
+  const code = substitutes
+    ? line
+    : line.replace(/\becho\s+(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^;&|"'])*/g, "");
   const all = code.match(/\bwrangler\b/g)?.length ?? 0;
   const capped = code.match(/\btimeout\s+(?:-k\s+\d+\s+)?\d+\s+npx wrangler\b/g)?.length ?? 0;
   return all - capped;
@@ -126,6 +131,11 @@ it("the uncapped-wrangler detector ignores only echoed text", () => {
   expect(uncappedWrangler("echo retry && npx wrangler rollback x")).toBe(1);
   expect(uncappedWrangler("if npx wrangler rollback x; then")).toBe(1);
   expect(uncappedWrangler("echo retry; timeout -k 10 90 npx wrangler rollback x")).toBe(0);
+  // Command substitution inside echo runs wrangler.
+  expect(uncappedWrangler("echo $(npx wrangler rollback x)")).toBe(1);
+  expect(uncappedWrangler('echo "$(npx wrangler rollback x)"')).toBe(1);
+  expect(uncappedWrangler("echo `npx wrangler rollback x`")).toBe(1);
+  expect(uncappedWrangler("echo $(timeout 90 npx wrangler rollback x)")).toBe(0);
 });
 
 /** A GitHub expression, built from parts so the lint rule on template-like strings stays quiet. */
