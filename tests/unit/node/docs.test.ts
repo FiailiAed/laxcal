@@ -67,6 +67,48 @@ it("production rollback runs always and the job has a timeout", () => {
   expect(text).not.toContain("continue-on-error");
 });
 
+/** Text of one top-level job in a workflow (no YAML parser is a direct dependency). */
+function jobBlock(text: string, job: string): string {
+  const lines = text.split("\n");
+  const start = lines.indexOf(`  ${job}:`);
+  if (start < 0) throw new Error(`job ${job} not found`);
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^ {0,2}\S/.test(l));
+  return rest.slice(0, end < 0 ? rest.length : end).join("\n");
+}
+
+it("every production step has its own timeout and the job timeout exceeds their sum", () => {
+  const job = jobBlock(read(".github/workflows/deploy.yml"), "production");
+  const [head, stepsText] = job.split(/^ {4}steps:$/m);
+  expect(stepsText, "production job has a steps: block").toBeDefined();
+  const jobTimeout = /^ {4}timeout-minutes: (\d+)\s*$/m.exec(head ?? "");
+  expect(jobTimeout, "job-level timeout-minutes").not.toBeNull();
+  // Each step starts with "      - " (6 spaces); its keys sit at 8 spaces.
+  const steps = (stepsText ?? "").split(/^ {6}- /m).slice(1);
+  expect(steps.length).toBeGreaterThanOrEqual(10);
+  let sum = 0;
+  for (const s of steps) {
+    const [first = "", ...more] = s.split("\n");
+    // The step's own keys: the first line, and lines at exactly 8 spaces. Deeper lines belong to
+    // `run: |`, `with:` or `env:` and must not count.
+    const keys = [first, ...more.filter((l) => /^ {8}\S/.test(l)).map((l) => l.slice(8))];
+    const m = keys.map((k) => /^timeout-minutes: (\d+)\s*$/.exec(k)).find(Boolean);
+    const label = first;
+    expect(m, `step without timeout-minutes: ${label}`).toBeDefined();
+    const n = Number(m?.[1]);
+    expect(n, label).toBeGreaterThan(0);
+    sum += n;
+  }
+  for (const id of ["split", "guard", "promote"]) {
+    expect(
+      steps.some((s) => s.includes(`id: ${id}\n`)),
+      id,
+    ).toBe(true);
+  }
+  expect(steps.some((s) => s.startsWith("name: Automatic rollback"))).toBe(true);
+  expect(Number(jobTimeout?.[1])).toBeGreaterThan(sum);
+});
+
 it("ci.yml has the ten check job names", () => {
   const ci = read(".github/workflows/ci.yml");
   for (const n of [
