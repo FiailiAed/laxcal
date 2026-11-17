@@ -21,6 +21,16 @@ export function uploadId(ndjson: string): string {
 
 type Candidate = { id: string; percentage: number };
 
+/** A number or numeric string ("90"). Anything else throws: guessing 0 could pick the wrong rollback target. */
+function percentageOf(raw: unknown, id: string): number {
+  const n =
+    typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "") ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) {
+    throw new Error(`version ${id}: percentage ${JSON.stringify(raw)} is not a finite number`);
+  }
+  return n;
+}
+
 function collect(json: unknown, out: Candidate[]): void {
   if (Array.isArray(json)) {
     for (const x of json) collect(x, out);
@@ -28,7 +38,7 @@ function collect(json: unknown, out: Candidate[]): void {
     const o = json as Record<string, unknown>;
     const id = typeof o.version_id === "string" ? o.version_id : undefined;
     if (id) {
-      out.push({ id, percentage: typeof o.percentage === "number" ? o.percentage : 0 });
+      out.push({ id, percentage: percentageOf(o.percentage, id) });
     } else {
       for (const v of Object.values(o)) collect(v, out);
     }
