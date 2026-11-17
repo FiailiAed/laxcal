@@ -109,18 +109,33 @@ it("every production step has its own timeout and the job timeout exceeds their 
   expect(Number(jobTimeout?.[1])).toBeGreaterThan(sum);
 });
 
+/** Number of wrangler mentions on a shell line, outside echoed text, not preceded by `timeout`. */
+function uncappedWrangler(line: string): number {
+  // Drop only the echoed text: quoted strings or words up to the next ; & | separator.
+  const code = line.replace(/\becho\s+(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^;&|"'])*/g, "");
+  const all = code.match(/\bwrangler\b/g)?.length ?? 0;
+  const capped = code.match(/\btimeout\s+(?:-k\s+\d+\s+)?\d+\s+npx wrangler\b/g)?.length ?? 0;
+  return all - capped;
+}
+
+it("the uncapped-wrangler detector ignores only echoed text", () => {
+  expect(uncappedWrangler('echo "::warning::wrangler rollback failed 3 times"')).toBe(0);
+  expect(uncappedWrangler("echo wrangler failed")).toBe(0);
+  expect(uncappedWrangler("echo retry; npx wrangler rollback x")).toBe(1);
+  expect(uncappedWrangler('echo "a; wrangler"; npx wrangler rollback x')).toBe(1);
+  expect(uncappedWrangler("echo retry && npx wrangler rollback x")).toBe(1);
+  expect(uncappedWrangler("if npx wrangler rollback x; then")).toBe(1);
+  expect(uncappedWrangler("echo retry; timeout -k 10 90 npx wrangler rollback x")).toBe(0);
+});
+
 it("every wrangler call in the rollback step is capped with timeout", () => {
   const job = jobBlock(read(".github/workflows/deploy.yml"), "production");
   const step = job.split(/^ {6}- /m).find((s) => s.startsWith("name: Automatic rollback")) ?? "";
-  // Only the run script counts; echo lines may mention wrangler in their text.
   const script = step.split(/^ {8}run: \|$/m)[1] ?? "";
-  const lines = script.split("\n").filter((l) => /\bwrangler\b/.test(l) && !/^\s*echo\b/.test(l));
-  expect(lines.length, "rollback and fallback calls").toBeGreaterThanOrEqual(2);
-  for (const l of lines) {
-    // Every wrangler occurrence on the line must be directly preceded by `timeout [-k N] N npx`.
-    const all = l.match(/\bwrangler\b/g)?.length ?? 0;
-    const capped = l.match(/\btimeout\s+(?:-k\s+\d+\s+)?\d+\s+npx wrangler\b/g)?.length ?? 0;
-    expect(capped, `uncapped wrangler call: ${l.trim()}`).toBe(all);
+  const calls = script.match(/\bnpx wrangler\b/g)?.length ?? 0;
+  expect(calls, "rollback and fallback calls").toBeGreaterThanOrEqual(2);
+  for (const l of script.split("\n")) {
+    expect(uncappedWrangler(l), `uncapped wrangler call: ${l.trim()}`).toBe(0);
   }
 });
 

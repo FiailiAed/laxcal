@@ -9,9 +9,13 @@
 // removal (dropped or renamed) and fails if src names it; a table that disappears always fails
 // closed for a human. Secondary detector: the SQL text patterns below, unioned with the diff.
 //
+// Scope: this guards against ACCIDENTAL removals. A migration written to deceive it is caught by
+// code-owner review of migrations/, not by this script.
+//
 // Residual limitations:
 //  - Only names are compared. A file that drops and re-adds a column with the same name, or
-//    changes its type, passes even though data is lost.
+//    changes its type, passes even though data is lost. Same class: a rename that reuses a name
+//    within one migration (used_col renamed away, another column renamed to used_col) passes.
 //  - Tables only: views, indexes and triggers are not diffed.
 //  - Runs on an EMPTY database, so data-dependent failures are not seen here; the diff also does
 //    not run against the staging schema (the staging step below only checks that migrations apply).
