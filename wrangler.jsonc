@@ -26,7 +26,6 @@
         {
           "binding": "DB",
           "database_name": "laxcal-staging",
-          // PLACEHOLDER: Colin fills in the real ID after `wrangler d1 create laxcal-staging`.
           "database_id": "627240fa-96a7-4ce0-bad6-407528a17e5c",
           "migrations_dir": "migrations"
         }
@@ -44,7 +43,6 @@
         {
           "binding": "DB",
           "database_name": "laxcal-production",
-          // PLACEHOLDER: Colin fills in the real ID after `wrangler d1 create laxcal-production`.
           "database_id": "2518d3ea-fd56-44db-9ca1-6491f1f27904",
           "migrations_dir": "migrations"
         }
