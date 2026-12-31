@@ -49,6 +49,26 @@ it("production config has no workers.dev and no preview URLs", () => {
   expect(prod).toMatch(/"preview_urls":\s*false/);
 });
 
+it("staging runs on workers.dev with no staging.laxcal.co route until H0.1 (D22)", () => {
+  const cfg = read("wrangler.jsonc");
+  const staging = cfg.slice(cfg.indexOf('"staging": {'), cfg.indexOf('"production": {'));
+  expect(staging).toMatch(/"workers_dev":\s*true/);
+  // Only the commented-out restore hint may name the domain; no live route.
+  const live = staging
+    .split("\n")
+    .filter((l) => !l.trim().startsWith("//"))
+    .join("\n");
+  expect(live).not.toContain("staging.laxcal.co");
+  expect(live).not.toMatch(/"routes"/);
+});
+
+it("the staging smoke test takes BASE_URL from the deploy, not a fixed name (D22)", () => {
+  const job = jobBlock(read(".github/workflows/deploy.yml"), "staging");
+  expect(job).not.toContain("BASE_URL: https://");
+  expect(job).toContain(`BASE_URL: ${ghExpr("steps.deploy.outputs.url")}`);
+  expect(job).toContain("scripts/wrangler-output.ts deploy-url");
+});
+
 it("every checkout in the workflows drops credentials", () => {
   for (const f of ["ci.yml", "deploy.yml"]) {
     const text = read(`.github/workflows/${f}`);

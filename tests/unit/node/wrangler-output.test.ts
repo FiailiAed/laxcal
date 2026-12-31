@@ -1,6 +1,6 @@
 // Copyright 1822 LACROSSE LLC
 import { expect, it } from "vitest";
-import { firstVersionId, uploadId } from "../../../scripts/wrangler-output.ts";
+import { deployUrl, firstVersionId, uploadId } from "../../../scripts/wrangler-output.ts";
 
 it("reads the last version-upload id", () => {
   const nd = [
@@ -55,4 +55,38 @@ it("rollback target is the version with the highest percentage, not the first", 
     ],
   };
   expect(firstVersionId(status)).toBe("big");
+});
+
+const deployLine = (targets: unknown) =>
+  JSON.stringify({ type: "deploy", version: 1, worker_name: "laxcal-staging", targets });
+
+it("reads the workers.dev URL of the last deploy entry (D22)", () => {
+  const nd = [
+    JSON.stringify({ type: "wrangler-session" }),
+    deployLine(["https://old.example.workers.dev"]),
+    deployLine(["https://laxcal-staging.acme.workers.dev", "schedule: */5 * * * *"]),
+  ].join("\n");
+  expect(deployUrl(nd)).toBe("https://laxcal-staging.acme.workers.dev");
+});
+
+it("fails closed when the deploy output has no URL", () => {
+  expect(() => deployUrl("")).toThrow(/no deploy entry/);
+  expect(() => deployUrl(JSON.stringify({ type: "version-upload", version_id: "a" }))).toThrow(
+    /no deploy entry/,
+  );
+  expect(() => deployUrl(deployLine(undefined))).toThrow(/workers\.dev/);
+  expect(() => deployUrl(deployLine([]))).toThrow(/workers\.dev/);
+});
+
+it("rejects URLs that are not https workers.dev", () => {
+  for (const t of [
+    "staging.laxcal.co",
+    "https://staging.laxcal.co",
+    "http://laxcal-staging.acme.workers.dev",
+    "https://workers.dev.evil.example",
+    "https://evilworkers.dev",
+    "laxcal-staging.acme.workers.dev",
+  ]) {
+    expect(() => deployUrl(deployLine([t])), t).toThrow(/workers\.dev/);
+  }
 });

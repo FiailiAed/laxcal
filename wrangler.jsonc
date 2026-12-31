@@ -19,7 +19,9 @@
     "staging": {
       "name": "laxcal-staging",
       "preview_urls": true,
-      "routes": [{ "pattern": "staging.laxcal.co", "custom_domain": true }],
+      // D22: until laxcal.co is registered (H0.1), staging runs on its workers.dev address.
+      // Once H0.1 is done, restore: "routes": [{ "pattern": "staging.laxcal.co", "custom_domain": true }]
+      "workers_dev": true,
       "d1_databases": [
         {
           "binding": "DB",

@@ -37,11 +37,24 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx wrangler d1 migrations apply laxcal-staging --remote --env staging
-      - run: npx wrangler deploy --env staging
+      # D22: staging lives on its workers.dev address until H0.1. The smoke test reads the URL from
+      # the deploy's own output file; no URL is ever guessed.
+      - name: Deploy staging
+        id: deploy
+        env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-staging.ndjson
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --env staging
+          if ! URL=$(node --experimental-strip-types scripts/wrangler-output.ts deploy-url "$WRANGLER_OUTPUT_FILE_PATH"); then
+            echo "::error::no https URL ending in .workers.dev in the staging deploy output (D22)"
+            exit 1
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --grep @smoke
         env:
-          BASE_URL: https://staging.laxcal.co
+          BASE_URL: ${{ steps.deploy.outputs.url }}
 
   production:
     # The main-only rule is a failing step below, not a skipping `if:` (D19).
