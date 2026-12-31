@@ -43,7 +43,7 @@ const BUSY_FROM = `FROM calendar_connections cc
   WHERE ${MEMBER} AND cc.user_id = ?
     AND b.end_at > ? AND b.start_at < ?`;
 
-export const queries = {
+const queries = {
   rules: `SELECT id, weekday, start_local AS startLocal, end_local AS endLocal, tz,
     valid_from AS validFrom, valid_to AS validTo
     FROM availability_rules r
@@ -60,12 +60,12 @@ export const queries = {
     ${BUSY_FROM} ORDER BY b.start_at, b.end_at, b.id`,
   insertRule: `INSERT INTO availability_rules (id, trainer_id, weekday, start_local, end_local, tz,
     valid_from, valid_to, created_at)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS
-      (SELECT 1 FROM memberships m WHERE m.org_id = ? AND m.user_id = ?2)`,
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS
+      (SELECT 1 FROM memberships m WHERE m.org_id = ?10 AND m.user_id = ?2)`,
   insertOverride: `INSERT INTO availability_overrides (id, trainer_id, local_date, start_local,
     end_local, kind, created_at)
-    SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS
-      (SELECT 1 FROM memberships m WHERE m.org_id = ? AND m.user_id = ?2)`,
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS
+      (SELECT 1 FROM memberships m WHERE m.org_id = ?8 AND m.user_id = ?2)`,
 } as const;
 
 export async function listRules(orgId: string, trainerId: string, db: Sql): Promise<Rule[]> {
@@ -105,16 +105,19 @@ export async function listBusyIntervals(
 }
 
 /**
- * GET /app?week=: the trainer's own busy blocks with titles. The caller MUST pass the signed-in
- * user as trainerId (DM4).
+ * GET /app?week=: the trainer's own busy blocks with titles. DM4: titles are shown only to the
+ * owning trainer, so the caller passes the signed-in user's id as `signedInUserId` and gets
+ * nothing unless it is the trainer.
  */
 export async function listOwnBusyBlocks(
   orgId: string,
   trainerId: string,
+  signedInUserId: string,
   fromAt: number,
   toAt: number,
   db: Sql,
 ): Promise<OwnBusyBlock[]> {
+  if (signedInUserId !== trainerId) return [];
   return (
     await db
       .prepare(queries.ownBusy)
@@ -161,3 +164,6 @@ export async function createOverride(
     .run();
   return res.meta.changes === 1;
 }
+
+/** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */
+export const __test__ = { queries };

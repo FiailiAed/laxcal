@@ -21,7 +21,7 @@ export type WeekCounts = { weekStart: number } & Record<AdminEvent, number>;
 
 const WEEK = 7 * 86_400;
 
-export const queries = {
+const queries = {
   // D1 binds a JavaScript number as REAL, so the difference is cast before the integer division.
   weekly: `SELECT CAST(at - ?1 AS INTEGER) / ${WEEK} AS week, name, COUNT(*) AS n FROM events
     WHERE name IN ('trainer_signed_up', 'calendar_connected', 'stripe_connected', 'first_booking',
@@ -50,3 +50,6 @@ export async function weeklyCounts(fromAt: number, weeks: number, db: Sql): Prom
   }
   return out;
 }
+
+/** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */
+export const __test__ = { queries };

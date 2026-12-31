@@ -7,6 +7,7 @@ import { live } from "./live.ts";
 
 export const UNSCOPED = [
   "getBookingByTokenHash", // booker: the private token is the only key a booker has (SEC3)
+  "pageNumber", // pure helper: clamps a page number, reads no table
 ] as const;
 
 export type BookingStatus = "held" | "confirmed" | "expired" | "cancelled" | "refunded";
@@ -64,12 +65,17 @@ export type WeekBooking = {
   sessionName: string;
 };
 
-/** Statuses on the bookings page. Held and expired rows are unfinished checkouts, not bookings. */
+/**
+ * Statuses on the bookings page. Held and expired rows are unfinished checkouts and are hidden,
+ * unless they need attention (for example a late payment whose refund failed stays expired).
+ */
 export const LISTED_STATUSES = ["confirmed", "cancelled", "refunded"] as const;
 
 export const BOOKINGS_PAGE_SIZE = 25;
+/** Highest page served (250,000 bookings). Larger, NaN or infinite pages are clamped. */
+export const MAX_BOOKINGS_PAGE = 10_000;
 
-export const queries = {
+const queries = {
   byToken: `SELECT b.id, b.org_id AS orgId, b.status, b.booker_name AS bookerName,
     b.booker_email AS bookerEmail, b.booker_phone AS bookerPhone,
     b.athlete_first_name AS athleteFirstName, b.hold_expires_at AS holdExpiresAt,
@@ -92,7 +98,7 @@ export const queries = {
     FROM bookings b
     JOIN occurrences o ON o.id = b.occurrence_id
     JOIN session_types st ON st.id = o.session_type_id
-    WHERE b.org_id = ? AND b.status IN ('confirmed', 'cancelled', 'refunded')
+    WHERE b.org_id = ? AND (b.status IN ('confirmed', 'cancelled', 'refunded') OR b.needs_attention = 1)
     ORDER BY b.needs_attention DESC, b.created_at DESC, b.id DESC
     LIMIT ? OFFSET ?`,
   week: `SELECT b.id, b.status, b.booker_name AS bookerName,
@@ -101,8 +107,8 @@ export const queries = {
     FROM occurrences o
     JOIN bookings b ON b.occurrence_id = o.id
     JOIN session_types st ON st.id = o.session_type_id
-    WHERE o.trainer_id = ? AND o.start_at >= ? AND o.start_at < ? AND b.org_id = ?
-      AND ${live("b")}
+    WHERE o.trainer_id = ?1 AND o.start_at >= ?2 AND o.start_at < ?3 AND b.org_id = ?4
+      AND ${live("b", 5)}
     ORDER BY o.start_at, b.id`,
 } as const;
 
@@ -120,7 +126,7 @@ export async function listBookingsPage(
   page: number,
   db: Sql,
 ): Promise<{ rows: BookingRow[]; hasNext: boolean }> {
-  const n = Math.max(1, Math.floor(page));
+  const n = pageNumber(page);
   const { results } = await db
     .prepare(queries.page)
     .bind(orgId, BOOKINGS_PAGE_SIZE + 1, (n - 1) * BOOKINGS_PAGE_SIZE)
@@ -129,6 +135,12 @@ export async function listBookingsPage(
     rows: results.slice(0, BOOKINGS_PAGE_SIZE),
     hasNext: results.length > BOOKINGS_PAGE_SIZE,
   };
+}
+
+/** A page number from untrusted input: 1 for NaN, 0, negatives or Infinity; at most MAX_BOOKINGS_PAGE. */
+export function pageNumber(page: number): number {
+  if (!Number.isFinite(page)) return 1;
+  return Math.min(MAX_BOOKINGS_PAGE, Math.max(1, Math.floor(page)));
 }
 
 /** GET /app?week=: the trainer's live bookings in this organization starting in [fromAt, toAt). */
@@ -144,3 +156,6 @@ export async function listWeekBookings(
     await db.prepare(queries.week).bind(trainerId, fromAt, toAt, orgId, now).all<WeekBooking>()
   ).results;
 }
+
+/** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */
+export const __test__ = { queries };

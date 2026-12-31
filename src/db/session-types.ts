@@ -35,7 +35,7 @@ const COLUMNS = `st.id, st.trainer_id AS trainerId, st.slug, st.name, st.minutes
 const FROM = `FROM session_types st
   LEFT JOIN locations l ON l.id = st.location_id AND l.org_id = st.org_id`;
 
-export const queries = {
+const queries = {
   locations: `SELECT id, name, address FROM locations WHERE org_id = ?
     ORDER BY name, id LIMIT ? OFFSET ?`,
   location: `SELECT id, name, address FROM locations WHERE org_id = ? AND id = ?`,
@@ -49,7 +49,7 @@ export const queries = {
   insert: `INSERT INTO session_types (id, org_id, trainer_id, slug, name, minutes, price_cents,
     currency, capacity, location_id, buffer_before_min, buffer_after_min, min_notice_hours,
     max_days_ahead, active, created_at)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16
     WHERE EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = ?2 AND m.user_id = ?3)
       AND (?10 IS NULL OR EXISTS (SELECT 1 FROM locations l WHERE l.id = ?10 AND l.org_id = ?2))`,
 } as const;
@@ -151,3 +151,6 @@ export async function createSessionType(
     .run();
   return res.meta.changes === 1;
 }
+
+/** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */
+export const __test__ = { queries };

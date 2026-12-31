@@ -16,7 +16,7 @@ export type Member = { userId: string; email: string; name: string | null; role:
 
 export type UserMembership = { orgId: string; slug: string; name: string; role: Role };
 
-export const queries = {
+const queries = {
   userBySub: `SELECT id, google_sub AS googleSub, email, name FROM users WHERE google_sub = ?`,
   insertUser: `INSERT INTO users (id, google_sub, email, name, created_at) VALUES (?, ?, ?, ?, ?)`,
   membershipsForUser: `SELECT m.org_id AS orgId, o.slug, o.name, m.role
@@ -72,3 +72,6 @@ export async function addMembership(
 ): Promise<void> {
   await db.prepare(queries.insertMembership).bind(orgId, userId, role, createdAt).run();
 }
+
+/** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */
+export const __test__ = { queries };

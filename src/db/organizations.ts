@@ -31,7 +31,7 @@ const COLUMNS = `id, name, theme_primary AS themePrimary, theme_bg AS themeBg,
   stripe_charges_enabled AS stripeChargesEnabled, marketing_consent_at AS marketingConsentAt,
   created_at AS createdAt`;
 
-export const queries = {
+const queries = {
   bySlug: `SELECT ${COLUMNS} FROM organizations WHERE slug = ?`,
   byId: `SELECT ${COLUMNS} FROM organizations WHERE id = ?`,
   insert: `INSERT INTO organizations (id, slug, name, tz, marketing_consent_at, created_at)
@@ -61,3 +61,6 @@ export async function createOrganization(org: NewOrganization, db: Sql): Promise
     .bind(org.id, org.slug, org.name, org.tz, org.marketingConsentAt, org.createdAt)
     .run();
 }
+
+/** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */
+export const __test__ = { queries };
