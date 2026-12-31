@@ -1,7 +1,7 @@
 # LAXCAL build plan (agent format)
 
-version: 1.3
-date: 2026-11-16
+version: 1.4
+date: 2026-12-30
 status: approved by Colin 2026-11-16
 human_source: https://claude.ai/artifact/P59zhYajuzM7sxXJ1Tiy56
 audience: LLM agents. Every rule here is binding. If two rules conflict, the lower section number wins and the Director reports the conflict.
@@ -70,6 +70,8 @@ Actors:
 | D19 | GitHub offers no required reviewers on a private personal repo. R3's approval is instead: the production job's first step fails unless `github.triggering_actor` is `FiailiAed`, and the `production` environment deploys from `main` only | decided 2026-11-16 |
 | D20 | Agents push and open pull requests from a second GitHub account, so Colin can approve them. Creating it is HUMAN. Until it exists, the Review agent's verdict is a comment and Colin merges by hand | decided 2026-11-16 |
 | D21 | CODEOWNERS also requires Colin on `scripts/`, `package.json`, `CODEOWNERS` and the check config files: `wrangler.jsonc`, `tsconfig.json`, `biome.json`, `vitest.config.ts`, `playwright.config.ts`, `lighthouserc.cjs`, `.gitleaks.toml` | decided 2026-11-16 |
+| D22 | Until laxcal.co is registered (H0.1), staging runs on its `workers.dev` address instead of staging.laxcal.co. The staging smoke test reads the URL from the deploy, not from a fixed name. Production is unchanged: laxcal.co only, no `workers.dev` | decided 2026-12-30 |
+| D23 | The repo is public (Colin, 2026-12-30). This replaces D18: environments, environment secrets, branch protection and required reviewers are free on public repos. The D19 gate stays, and the `production` environment also gets Colin as required reviewer (HUMAN). There is still no LICENSE file (O4) | decided 2026-12-30 |
 
 The payments adapter (section 9.4) MUST hide the charge type so D2 can change without touching routes.
 
@@ -331,7 +333,7 @@ Every job is idempotent and safe to run twice at once.
 
 ## 12. CI/CD
 
-Environments: local, preview (per pull request), staging (staging.laxcal.co), production (laxcal.co). Stripe test mode everywhere except production. Two Google Cloud projects: development (testing status) and production (published).
+Environments: local, preview (per pull request), staging (staging.laxcal.co; its `workers.dev` address until H0.1, D22), production (laxcal.co). Stripe test mode everywhere except production. Two Google Cloud projects: development (testing status) and production (published).
 
 Pull request checks, in order. All required.
 1. `tsc --noEmit`, `biome check`
@@ -501,7 +503,7 @@ The Director stops at each gate and reports to Colin. Work on the next phase sta
 
 | gate | passes when |
 | --- | --- |
-| G1 | WP1 to WP3 merged. staging.laxcal.co serves `/`, `/privacy`, `/terms`. AC-1.3 demonstrated |
+| G1 | WP1 to WP3 merged. Staging (D22) serves `/`, `/privacy`, `/terms`. AC-1.3 demonstrated |
 | G2 | WP4 to WP8 merged. Colin creates an organization and a second person books a free session on a phone with JavaScript off in under 60 seconds |
 | G3 | WP9 and WP10 merged. 7 days on Colin's real calendar with every change reflected within 15 minutes. AC-7.4 passes with calendar checks on |
 | G4 | WP11 and WP12 merged. AC-11.4 passes. HUMAN: one live $1 booking and refund |
