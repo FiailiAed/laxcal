@@ -1,0 +1,52 @@
+// Copyright 1822 LACROSSE LLC
+// Bindings are not inherited by environments in Wrangler, so each is repeated per environment.
+// Top level = local development only. No queues or crons yet.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "laxcal",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-16",
+  "preview_urls": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "laxcal-local",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "env": {
+    "staging": {
+      "name": "laxcal-staging",
+      "preview_urls": true,
+      // D22: until laxcal.co is registered (H0.1), staging runs on its workers.dev address.
+      // Once H0.1 is done, restore: "routes": [{ "pattern": "staging.laxcal.co", "custom_domain": true }]
+      "workers_dev": true,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "laxcal-staging",
+          "database_id": "627240fa-96a7-4ce0-bad6-407528a17e5c",
+          "migrations_dir": "migrations"
+        }
+      ]
+    },
+    "production": {
+      "name": "laxcal-production",
+      // Production is reachable only at laxcal.co: no workers.dev subdomain, no version/preview URLs.
+      // Both keys are inheritable, hence set explicitly. Confirmed at
+      // https://developers.cloudflare.com/workers/wrangler/configuration/
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "laxcal.co", "custom_domain": true }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "laxcal-production",
+          "database_id": "2518d3ea-fd56-44db-9ca1-6491f1f27904",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
+  }
+}

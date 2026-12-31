@@ -1,0 +1,8 @@
+# Copyright 1822 LACROSSE LLC
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "All-zeros placeholder D1 database id for local development"
+regexTarget = "match"
+regexes = ['''00000000-0000-0000-0000-000000000000''']

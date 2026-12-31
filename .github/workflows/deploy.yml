@@ -1,0 +1,183 @@
+# Copyright 1822 LACROSSE LLC
+# R2: merge to main applies migrations to staging, deploys staging, runs the smoke spec.
+# R3: production is manual (workflow_dispatch), behind the `production` environment approval.
+# SEC9: agents never trigger the production job.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: staging
+    concurrency: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Guard (secrets present?)
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::NOT RUN: needs Cloudflare secrets (D16/H0.2)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx wrangler d1 migrations apply laxcal-staging --remote --env staging
+      # D22: staging lives on its workers.dev address until H0.1. The smoke test reads the URL from
+      # the deploy's own output file; no URL is ever guessed.
+      - name: Deploy staging
+        id: deploy
+        env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-staging.ndjson
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --env staging
+          if ! URL=$(node --experimental-strip-types scripts/wrangler-output.ts deploy-url "$WRANGLER_OUTPUT_FILE_PATH"); then
+            echo "::error::no https URL ending in .workers.dev in the staging deploy output (D22)"
+            exit 1
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --grep @smoke
+        env:
+          BASE_URL: ${{ steps.deploy.outputs.url }}
+
+  production:
+    # The main-only rule is a failing step below, not a skipping `if:` (D19).
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency: production
+    # Every step has its own timeout (sum 84 min), so a hung step fails like any other and the
+    # always() rollback still runs. The job limit stays above that sum; a job-level timeout would
+    # also kill the rollback and leave production split at 10/90.
+    timeout-minutes: 95
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      # D19/R3: only FiailiAed may start production, and only from main. triggering_actor is the
+      # user who started THIS run, including a re-run (github.actor stays the original starter):
+      # https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context
+      - name: Gate (started by FiailiAed from main, D19)
+        timeout-minutes: 1
+        env:
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$TRIGGERING_ACTOR" != "FiailiAed" ]; then
+            echo "::error::Production deploys may only be started by FiailiAed (D19)"
+            exit 1
+          fi
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Production deploys only from refs/heads/main (D19), not $REF"
+            exit 1
+          fi
+      - name: Guard (secrets present?)
+        timeout-minutes: 1
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::NOT RUN: needs Cloudflare secrets (D16/H0.2)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7.0.1
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        timeout-minutes: 5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install
+        timeout-minutes: 10
+        run: npm ci
+      - name: Apply production migrations
+        timeout-minutes: 10
+        run: npx wrangler d1 migrations apply laxcal-production --remote --env production
+      - name: Record the current version (rollback target)
+        timeout-minutes: 5
+        # UNVERIFIED: the JSON shape of `deployments status --json`; scripts/wrangler-output.ts
+        # takes the version with the highest percentage. Confirm against a real account (H0.2).
+        run: |
+          set -euo pipefail
+          npx wrangler deployments status --json --env production > current.json
+          OLD=$(node --experimental-strip-types scripts/wrangler-output.ts current-id current.json)
+          [ -n "$OLD" ] || { echo "::error::could not determine the current version"; exit 1; }
+          echo "OLD=$OLD" >> "$GITHUB_ENV"
+      - name: Upload the new version (not live yet)
+        timeout-minutes: 10
+        # UNVERIFIED against the docs: WRANGLER_OUTPUT_FILE_PATH and the "version-upload" entry were
+        # read from the installed wrangler 4.163.0 source. Docs checked: versions-and-deployments/
+        # gradual-deployments (does not document reading version IDs).
+        env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-out.ndjson
+        run: |
+          set -euo pipefail
+          npx wrangler versions upload --env production --tag "$GITHUB_SHA"
+          NEW=$(node --experimental-strip-types scripts/wrangler-output.ts upload-id "$WRANGLER_OUTPUT_FILE_PATH")
+          [ -n "$NEW" ] || { echo "::error::could not determine the new version"; exit 1; }
+          echo "NEW=$NEW" >> "$GITHUB_ENV"
+      - name: Gradual deployment at 10 percent
+        id: split
+        timeout-minutes: 5
+        # `NEW@10% OLD@90% -y` is documented at
+        # https://developers.cloudflare.com/workers/configuration/versions-and-deployments/gradual-deployments/
+        run: npx wrangler versions deploy "$NEW@10%" "$OLD@90%" -y --env production
+      - name: Rollout guard (10 minutes, exit 2 on breach)
+        id: guard
+        timeout-minutes: 15
+        run: node --experimental-strip-types scripts/rollout-guard.ts "$NEW"
+      - name: Promote to 100 percent
+        id: promote
+        timeout-minutes: 5
+        # UNVERIFIED: the single-version `NEW@100%` form is not confirmed in the docs.
+        run: npx wrangler versions deploy "$NEW@100%" -y --env production
+      # Runs whenever the split was started and the promotion did not succeed: guard breach, no
+      # data, a failed or cancelled step, or a timeout. Production must never stay at 10/90.
+      - name: Automatic rollback
+        # Every wrangler call is capped (timeout 90 s, then SIGKILL 10 s later), so a hung attempt
+        # counts as a failed one and the loop moves on to the next attempt and the fallback. Worst
+        # case 6 x (100 s + 10 s sleep) = 11 min, inside the 12 min step limit.
+        timeout-minutes: 12
+        if: ${{ always() && steps.split.outcome != 'skipped' && steps.promote.outcome != 'success' }}
+        run: |
+          set -u
+          if [ -z "${OLD:-}" ]; then
+            echo "::error::no rollback target recorded; roll back by hand NOW"
+            exit 1
+          fi
+          done_ok=0
+          for i in 1 2 3; do
+            if timeout -k 10 90 npx wrangler rollback "$OLD" --message "auto: guard breach or failed rollout" -y --env production; then
+              done_ok=1; break
+            fi
+            sleep 10
+          done
+          if [ "$done_ok" -ne 1 ]; then
+            echo "::warning::wrangler rollback failed 3 times; deploying OLD at 100 percent"
+            for i in 1 2 3; do
+              if timeout -k 10 90 npx wrangler versions deploy "$OLD@100%" -y --env production; then done_ok=1; break; fi
+              sleep 10
+            done
+          fi
+          if [ "$done_ok" -ne 1 ]; then
+            echo "::error::ROLLBACK FAILED. Production may be split between $NEW and $OLD. Act now."
+            exit 1
+          fi
+          echo "::error::Rolled back to $OLD; failing the job on purpose"
+          exit 1
