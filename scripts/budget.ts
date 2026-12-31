@@ -1,5 +1,6 @@
 // Copyright 1822 LACROSSE LLC
-// Check 5: render every route with its fixture, Brotli q11, fail above 14,000 bytes.
+// Check 5: render every route with its fixture, Brotli q4 (D24), fail above 14,000 bytes.
+// Brotli q11 is report only.
 // Needs a running `wrangler dev` at BASE_URL (default http://localhost:8787).
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
