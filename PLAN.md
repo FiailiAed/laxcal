@@ -1,7 +1,7 @@
 # LAXCAL build plan (agent format)
 
-version: 1.4
-date: 2026-12-30
+version: 1.5
+date: 2026-12-31
 status: approved by Colin 2026-11-16
 human_source: https://claude.ai/artifact/P59zhYajuzM7sxXJ1Tiy56
 audience: LLM agents. Every rule here is binding. If two rules conflict, the lower section number wins and the Director reports the conflict.
@@ -28,13 +28,13 @@ Actors:
 - O1. Owner of code and product: 1822 LACROSSE LLC.
 - O2. Builder: Colin, for "c4studio LLC (in formation)". NEVER write a contract, terms, license grant, copyright line or account signup in c4studio's name.
 - O3. Copyright line in source files: `Copyright 1822 LACROSSE LLC`.
-- O4. No LICENSE file until D5 is decided. The repo stays private.
+- O4. No LICENSE file until D5 is decided. The repo is public (D23).
 - O5. Legal text (privacy, terms, consent wording) comes from the Savacool & Sons project. Agents MUST use the placeholder `[[LEGAL: <name>]]` and MUST NOT draft legal text.
 - O6. Stripe platform account, Google Cloud projects and the laxcal.co domain MUST be in 1822's name. Creating them is HUMAN.
 
 ## 3. Hard constraints
 
-- C1. Every HTML response, with inlined CSS and script, is at most 14,000 bytes after Brotli (quality 11). CI warns above 12,000. CI also reports the size at Brotli quality 4 (report only, see D13).
+- C1. Every HTML response, with inlined CSS and script, is at most 14,000 bytes after Brotli (quality 4, the level Cloudflare sends, D24). CI warns above 12,000. CI also reports the size at Brotli quality 11 (report only).
 - C2. Largest Contentful Paint is at most 1,000 ms under Lighthouse default mobile throttling. Cumulative Layout Shift is 0.
 - C3. Server time is at most 100 ms at p95. Budget: routing 5, D1 60 (at most 3 queries per page render), availability 10, render 10, headroom 15.
 - C4. Every page works with JavaScript disabled. Forms and links do all the work.
@@ -72,6 +72,7 @@ Actors:
 | D21 | CODEOWNERS also requires Colin on `scripts/`, `package.json`, `CODEOWNERS` and the check config files: `wrangler.jsonc`, `tsconfig.json`, `biome.json`, `vitest.config.ts`, `playwright.config.ts`, `lighthouserc.cjs`, `.gitleaks.toml` | decided 2026-11-16 |
 | D22 | Until laxcal.co is registered (H0.1), staging runs on its `workers.dev` address instead of staging.laxcal.co. The staging smoke test reads the URL from the deploy, not from a fixed name. Production is unchanged: laxcal.co only, no `workers.dev` | decided 2026-12-30 |
 | D23 | The repo is public (Colin, 2026-12-30). This replaces D18: environments, environment secrets, branch protection and required reviewers are free on public repos. The D19 gate stays, and the `production` environment also gets Colin as required reviewer (HUMAN). There is still no LICENSE file (O4) | decided 2026-12-30 |
+| D24 | C1 is judged at Brotli quality 4, the level Cloudflare sends. Measured on staging at G1: for `/`, CI q4 1,083 bytes and Cloudflare Brotli 1,082. The limit stays 14,000 and q11 becomes report only. This replaces the q11 rule in D13. Chrome receives zstd, about 13% larger than q4 (1,219 bytes for `/`); re-measure at WP7 | decided 2026-12-31 |
 
 The payments adapter (section 9.4) MUST hide the charge type so D2 can change without touching routes.
 
@@ -340,7 +341,7 @@ Pull request checks, in order. All required.
 2. gitleaks
 3. Vitest unit and property tests. Coverage of `src/domain/` at least 95% lines and branches
 4. `scripts/check-migrations.ts`: all migrations apply to an empty D1 and to the current staging schema, and no migration drops a column that `src/` reads
-5. `scripts/budget.ts`: render every route in section 9.1 with its fixture, Brotli 11, fail above 14,000 bytes, post a size table with the delta from main as a pull request comment
+5. `scripts/budget.ts`: render every route in section 9.1 with its fixture, Brotli 4 (D24), fail above 14,000 bytes, post a size table with the delta from main as a pull request comment
 6. Playwright against the preview deploy, each spec run with JavaScript on and off
 7. axe on every page. Fail on serious or critical
 8. Lighthouse CI on the preview. Fail if LCP is above 1,000 ms or CLS is above 0

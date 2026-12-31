@@ -23,7 +23,7 @@ All are required. They run in this order (`.github/workflows/ci.yml`).
 2. gitleaks
 3. Vitest unit and property tests, `src/domain/` coverage at least 95% lines and branches
 4. `scripts/check-migrations.ts`: migrations apply to an empty D1 and to the staging schema, and none drops a column `src/` reads
-5. `scripts/budget.ts`: every route, Brotli q11, fail above 14,000 bytes, size table posted on the pull request
+5. `scripts/budget.ts`: every route, Brotli q4, fail above 14,000 bytes (q11 is report only), size table posted on the pull request
 6. Playwright against the preview deploy, each spec with JavaScript on and off
 7. axe on every page, fail on serious or critical
 8. Lighthouse CI on the preview, fail if LCP is above 1,000 ms or CLS is above 0

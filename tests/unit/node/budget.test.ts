@@ -1,6 +1,13 @@
 // Copyright 1822 LACROSSE LLC
 import { expect, it } from "vitest";
-import { evaluate, LIMIT, measure, type Row, WARN } from "../../../scripts/lib/budget-core.ts";
+import {
+  evaluate,
+  formatTable,
+  LIMIT,
+  measure,
+  type Row,
+  WARN,
+} from "../../../scripts/lib/budget-core.ts";
 
 function mulberry32(seed: number): () => number {
   let a = seed;
@@ -30,7 +37,7 @@ function page(n: number, seed: number): string {
   return `<!doctype html><title>t</title><p>${all.slice(0, n)}</p>`;
 }
 
-const q11 = (n: number, seed: number) => measure(page(n, seed)).q11;
+const q4 = (n: number, seed: number) => measure(page(n, seed)).q4;
 
 /** Smallest length whose size is >= target (size is near monotonic), then scan nearby for exact. */
 function findExact(target: number, seed: number): string | undefined {
@@ -38,11 +45,11 @@ function findExact(target: number, seed: number): string | undefined {
   let hi = MAX_CHARS;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (q11(mid, seed) < target) lo = mid + 1;
+    if (q4(mid, seed) < target) lo = mid + 1;
     else hi = mid;
   }
   for (let n = Math.max(1, lo - 40); n <= lo + 40; n++) {
-    if (q11(n, seed) === target) return page(n, seed);
+    if (q4(n, seed) === target) return page(n, seed);
   }
   return undefined;
 }
@@ -52,7 +59,7 @@ function findAcrossSeeds(target: number): string {
     const p = findExact(target, seed);
     if (p) return p;
   }
-  throw new Error(`no fixture page with exactly ${target} bytes at Brotli q11`);
+  throw new Error(`no fixture page with exactly ${target} bytes at Brotli q4`);
 }
 
 const row = (html: string): Row => ({ name: "fixture", path: "/fixture", ...measure(html) });
@@ -60,8 +67,8 @@ const row = (html: string): Row => ({ name: "fixture", path: "/fixture", ...meas
 it("a 14,000 byte page passes and a 14,001 byte page fails (AC-1.3)", () => {
   const ok = findAcrossSeeds(14000);
   const over = findAcrossSeeds(14001);
-  expect(measure(ok).q11).toBe(14000);
-  expect(measure(over).q11).toBe(14001);
+  expect(measure(ok).q4).toBe(14000);
+  expect(measure(over).q4).toBe(14001);
   expect(LIMIT).toBe(14000);
   expect(evaluate([row(ok)]).failures).toEqual([]);
   expect(evaluate([row(over)]).failures).toHaveLength(1);
@@ -69,15 +76,26 @@ it("a 14,000 byte page passes and a 14,001 byte page fails (AC-1.3)", () => {
 
 it("a 12,001 byte page warns and does not fail", () => {
   const warn = findAcrossSeeds(12001);
-  expect(measure(warn).q11).toBe(12001);
+  expect(measure(warn).q4).toBe(12001);
   expect(WARN).toBe(12000);
   const r = evaluate([row(warn)]);
   expect(r.failures).toEqual([]);
   expect(r.warnings).toHaveLength(1);
 }, 120_000);
 
-it("reports q4 without judging it", () => {
-  const m = measure(page(3000, 1));
-  expect(m.q4).toBeGreaterThan(0);
-  expect(evaluate([{ name: "a", path: "/a", q11: 100, q4: 99999, raw: 1 }]).failures).toEqual([]);
+it("judges q4 only and reports q11 without judging it (D24)", () => {
+  expect(measure(page(3000, 1)).q11).toBeGreaterThan(0);
+  const r = evaluate([{ name: "a", path: "/a", q11: 99999, q4: 100, raw: 1 }]);
+  expect(r).toEqual({ failures: [], warnings: [] });
+  const over = evaluate([{ name: "a", path: "/a", q11: 100, q4: LIMIT + 1, raw: 1 }]);
+  expect(over.failures).toEqual(["a (/a): 14001 bytes > 14000 (Brotli q4)"]);
+});
+
+it("tables the q4 delta from main, and says new when main has no q4", () => {
+  const now = { name: "a", path: "/a", q11: 90, q4: 110, raw: 200 };
+  expect(formatTable([now], [{ ...now, q4: 100 }])).toContain(
+    "| a | /a | 200 | 110 | +10 | 90 | ok |",
+  );
+  const old = { name: "a", path: "/a", q11: 90, raw: 200 } as Row;
+  expect(formatTable([now], [old])).toContain("| a | /a | 200 | 110 | new | 90 | ok |");
 });
