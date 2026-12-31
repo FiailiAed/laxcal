@@ -6,8 +6,8 @@
 // the function's source text (Function.prototype.toString). The TypeScript in this repo is 7.x,
 // which ships no JavaScript compiler API, so this convention check stands in for an AST rule.
 // Parameter names survive the transform, which the "detector" case below proves.
-import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 function firstParam(fn: (...args: never[]) => unknown): string {
@@ -18,11 +18,26 @@ function firstParam(fn: (...args: never[]) => unknown): string {
   return m?.[1] ?? "";
 }
 
-const files = readdirSync("src/db").filter((f) => f.endsWith(".ts"));
+function walk(d: string): string[] {
+  return readdirSync(d).flatMap((f) => {
+    const p = join(d, f);
+    return statSync(p).isDirectory() ? walk(p) : [p];
+  });
+}
+
+// Recursive, so a module in a subfolder of src/db is checked too. Paths are relative to src/db.
+const files = walk("src/db")
+  .filter((f) => f.endsWith(".ts"))
+  .map((f) => relative("src/db", f));
 
 type Mod = Record<string, unknown> & { UNSCOPED?: readonly string[] };
 
 describe("SEC4: orgId first in src/db", () => {
+  it("the module walk includes subfolders", () => {
+    const tmp = walk("tests/fixtures").map((f) => relative("tests/fixtures", f));
+    expect(tmp).toEqual(expect.arrayContaining([join("db", "core.ts")]));
+  });
+
   it("finds the db modules", () => {
     expect(files).toEqual(expect.arrayContaining(["bookings.ts", "session-types.ts", "users.ts"]));
   });

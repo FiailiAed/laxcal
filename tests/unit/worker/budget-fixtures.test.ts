@@ -15,6 +15,8 @@ import {
   getBookingByTokenHash,
   listBookingsPage,
   listWeekBookings,
+  MAX_BOOKINGS_PAGE,
+  pageNumber,
 } from "../../../src/db/bookings.ts";
 import { listOccurrenceSeats } from "../../../src/db/occurrences.ts";
 import { getOrgBySlug } from "../../../src/db/organizations.ts";
@@ -37,7 +39,7 @@ import {
   SESSION_PAGE,
   WEEK_EVENTS,
 } from "../../fixtures/db/budget.ts";
-import { DAY, FIXTURE_NOW, merge, seed } from "../../fixtures/db/core.ts";
+import { DAY, FIXTURE_NOW, fakeHash, fid, merge, seed } from "../../fixtures/db/core.ts";
 
 const db = database(env);
 const NOW = FIXTURE_NOW;
@@ -108,7 +110,7 @@ describe("AC-3.4: budget fixtures", () => {
     const from = NOW;
     const to = NOW + 7 * DAY;
     const booked = await listWeekBookings(o.id, trainer, from, to, NOW, db);
-    const own = await listOwnBusyBlocks(o.id, trainer, from, to, db);
+    const own = await listOwnBusyBlocks(o.id, trainer, trainer, from, to, db);
     expect(booked.length + own.length).toBe(WEEK_EVENTS);
     expect(own.every((b) => b.title?.length === 80)).toBe(true);
     // The same blocks block availability, without titles (DM4).
@@ -159,6 +161,68 @@ describe("AC-3.4: budget fixtures", () => {
       ADMIN_EVENTS.forEach((name, n) => {
         expect(w[name], `week ${i} ${name}`).toBe(adminCount(i, n));
       });
+    });
+  });
+});
+
+describe("bookings page rules", () => {
+  it("an expired or held booking that needs attention is listed first; others stay hidden", async () => {
+    const o = await org("fx-confirmed");
+    const occ = fid("confirmed:occ:0");
+    const add = (id: string, status: string, attention: number, hold: number | null, at: number) =>
+      db
+        .prepare(
+          `INSERT INTO bookings (id, occurrence_id, org_id, status, booker_name, booker_email,
+            manage_token_hash, hold_expires_at, price_cents_snapshot, currency, policy_snapshot_json,
+            needs_attention, needs_attention_reason, created_at)
+           VALUES (?, ?, ?, ?, 'Fixture Late Payer', 'late@example.com', ?, ?, 0, 'usd', '{}', ?, ?, ?)`,
+        )
+        .bind(
+          id,
+          occ,
+          o.id,
+          status,
+          fakeHash(id),
+          hold,
+          attention,
+          attention ? "refund failed" : null,
+          at,
+        );
+    await db.batch([
+      // Oldest of all, so only needs_attention can put it first.
+      add(fid("late:expired"), "expired", 1, null, NOW - 30 * DAY),
+      add(fid("late:held"), "held", 1, NOW - 10, NOW - 29 * DAY),
+      add(fid("plain:expired"), "expired", 0, null, NOW),
+      add(fid("plain:held"), "held", 0, NOW + 600, NOW),
+    ]);
+    const { rows } = await listBookingsPage(o.id, 1, db);
+    expect(rows.map((r) => [r.status, r.needsAttention])).toEqual([
+      ["held", 1],
+      ["expired", 1],
+      ["confirmed", 0],
+    ]);
+  });
+
+  it.each([
+    ["NaN", Number.NaN],
+    ["0", 0],
+    ["-3", -3],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["1.7", 1.7],
+  ])("page %s is served as page 1", async (_label, page) => {
+    const o = await org("fx-bookings-page");
+    const first = await listBookingsPage(o.id, 1, db);
+    expect(await listBookingsPage(o.id, page, db)).toEqual(first);
+  });
+
+  it("an absurdly large page is clamped and returns an empty page, not an error", async () => {
+    const o = await org("fx-bookings-page");
+    expect(pageNumber(1e300)).toBe(MAX_BOOKINGS_PAGE);
+    expect(await listBookingsPage(o.id, 1e300, db)).toEqual({ rows: [], hasNext: false });
+    expect(await listBookingsPage(o.id, Number.MAX_SAFE_INTEGER, db)).toEqual({
+      rows: [],
+      hasNext: false,
     });
   });
 });

@@ -132,8 +132,8 @@ const CASES: Record<string, Case> = {
     cross: () => availability.listBusyIntervals(a.orgId, b.ownerId, FROM, TO, db),
   },
   "availability.listOwnBusyBlocks": {
-    own: () => availability.listOwnBusyBlocks(a.orgId, a.ownerId, FROM, TO, db),
-    cross: () => availability.listOwnBusyBlocks(a.orgId, b.ownerId, FROM, TO, db),
+    own: () => availability.listOwnBusyBlocks(a.orgId, a.ownerId, a.ownerId, FROM, TO, db),
+    cross: () => availability.listOwnBusyBlocks(a.orgId, b.ownerId, b.ownerId, FROM, TO, db),
   },
   "availability.createRule": {
     own: async () => (await availability.createRule(a.orgId, a.ownerId, rule(), db)) || null,
@@ -302,5 +302,15 @@ describe("AC-3.3: org A never sees org B", () => {
     });
     expect(await at(NOW)).toEqual({ seats: 2, week: ["confirmed", "held"] });
     expect(await at(NOW + 600)).toEqual({ seats: 1, week: ["confirmed"] });
+  });
+
+  it("DM4: busy block titles only for the signed-in trainer", async () => {
+    expect(
+      await availability.listOwnBusyBlocks(a.orgId, a.ownerId, a.ownerId, FROM, TO, db),
+    ).toHaveLength(1);
+    // A different signed-in user (here the shared trainer, a member of A) gets nothing.
+    expect(
+      await availability.listOwnBusyBlocks(a.orgId, a.ownerId, SHARED_TRAINER, FROM, TO, db),
+    ).toEqual([]);
   });
 });

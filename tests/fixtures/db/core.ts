@@ -33,7 +33,11 @@ export type Table = (typeof TABLE_ORDER)[number];
 
 export type Fixture = { name: string; rows: Partial<Record<Table, Row[]>> };
 
-/** 2030-01-07 00:00:00 UTC, a Monday. Every fixture is anchored here. */
+/**
+ * 2030-01-07 00:00:00 UTC, a Monday. Every fixture is anchored here. Queries take `now` as an
+ * argument, so the date may be anywhere; it only has to stay in the future if code that renders a
+ * fixture ever reads the real clock instead of a fixed `now`.
+ */
 export const FIXTURE_NOW = Date.UTC(2030, 0, 7) / 1000;
 export const DAY = 86_400;
 

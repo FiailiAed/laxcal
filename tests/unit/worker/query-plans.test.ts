@@ -48,7 +48,9 @@ async function plan(sql: string): Promise<string[]> {
 }
 
 const cases = Object.entries(MODULES).flatMap(([mod, m]) =>
-  Object.entries(m.queries).map(([name, sql]) => [`${mod}.${name}`, sql] as const),
+  Object.entries(m.__test__.queries as Record<string, string>).map(
+    ([name, sql]) => [`${mod}.${name}`, sql] as const,
+  ),
 );
 
 // Only SELECT-shaped statements have a read plan. A plain INSERT ... VALUES reads nothing.
@@ -66,6 +68,20 @@ describe("AC-3.1: every query uses an index", () => {
     expect(paramCount("SELECT '?' , ?")).toBe(1);
   });
 
+  // A query numbers all its parameters (?N) or none: mixing bare ? with ?N makes bind order a
+  // puzzle (SQLite gives a bare ? the largest number so far plus one).
+  it.each(cases)("%s does not mix bare and numbered parameters", (_name, sql) => {
+    const s = sql.replace(/'(?:[^']|'')*'/g, "''");
+    expect(/\?(?!\d)/.test(s) && /\?\d/.test(s)).toBe(false);
+  });
+
+  it("the mixed-parameter detector bites", () => {
+    const mixed = (s: string) => /\?(?!\d)/.test(s) && /\?\d/.test(s);
+    expect(mixed("SELECT ? WHERE a = ?2")).toBe(true);
+    expect(mixed("SELECT ?1 WHERE a = ?2")).toBe(false);
+    expect(mixed("SELECT ? WHERE a = ?")).toBe(false);
+  });
+
   it.each(reads)("%s", async (_name, sql) => {
     const steps = await plan(sql);
     expect(steps.length).toBeGreaterThan(0);
@@ -76,13 +92,13 @@ describe("AC-3.1: every query uses an index", () => {
   });
 
   it("the bookings page reads its rows in index order (no sort)", async () => {
-    const steps = await plan(bookings.queries.page);
+    const steps = await plan(bookings.__test__.queries.page);
     expect(steps.join("\n")).toContain("idx_bookings_org_page");
     expect(steps.join("\n")).not.toContain("TEMP B-TREE");
   });
 
   it("the live seat count uses the live index", async () => {
-    const steps = (await plan(occurrences.queries.seats)).join("\n");
+    const steps = (await plan(occurrences.__test__.queries.seats)).join("\n");
     expect(steps).toContain("idx_occurrences_session_start");
     expect(steps).toContain("idx_bookings_occurrence_live");
   });

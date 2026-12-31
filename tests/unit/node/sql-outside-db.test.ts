@@ -12,12 +12,16 @@ function walk(d: string): string[] {
   });
 }
 
-/** String literal bodies of a TypeScript source. Comments are skipped; template parts are kept. */
-function stringLiterals(src: string): string[] {
-  const out: string[] = [];
+/**
+ * Splits a TypeScript source into its string literal bodies and its code with comments and
+ * literals removed. Template literal parts are kept as one literal.
+ */
+function split(src: string): { literals: string[]; code: string } {
+  const literals: string[] = [];
+  let code = "";
   let i = 0;
   while (i < src.length) {
-    const c = src[i];
+    const c = src[i] ?? "";
     if (c === "/" && src[i + 1] === "/") {
       const end = src.indexOf("\n", i);
       i = end < 0 ? src.length : end;
@@ -36,14 +40,18 @@ function stringLiterals(src: string): string[] {
           j++;
         }
       }
-      out.push(body);
+      literals.push(body);
+      code += '""';
       i = j + 1;
     } else {
+      code += c;
       i++;
     }
   }
-  return out;
+  return { literals, code };
 }
+
+const stringLiterals = (src: string) => split(src).literals;
 
 // Upper-case keywords are how this repo writes SQL; the case-insensitive shapes catch the rest.
 const SQL_SHAPES: RegExp[] = [
@@ -57,6 +65,16 @@ const SQL_SHAPES: RegExp[] = [
 
 function sqlLiterals(src: string): string[] {
   return stringLiterals(src).filter((s) => SQL_SHAPES.some((re) => re.test(s)));
+}
+
+// Code outside src/db must not run SQL itself: no `.prepare(` or `.batch(` call on a database
+// handle, and no use of a db module's test-only `__test__` export (it holds the raw SQL text).
+// src/platform/database.ts only hands the binding over; it calls neither.
+const DB_CALLS: RegExp[] = [/\.\s*prepare\s*\(/, /\.\s*batch\s*\(/, /\b__test__\b/];
+
+function dbCalls(src: string): string[] {
+  const { code } = split(src);
+  return DB_CALLS.filter((re) => re.test(code)).map((re) => re.source);
 }
 
 const files = walk("src").filter(
@@ -74,6 +92,20 @@ describe("AC-3.2: no SQL string outside src/db/", () => {
 
   it.each(files)("%s has no SQL literal", (f) => {
     expect(sqlLiterals(readFileSync(f, "utf8"))).toEqual([]);
+  });
+
+  it.each(files)("%s runs no SQL itself and uses no __test__ export", (f) => {
+    expect(dbCalls(readFileSync(f, "utf8"))).toEqual([]);
+  });
+
+  it("the call detector bites on prepare, batch and __test__, and not on comments or text", () => {
+    expect(dbCalls("const r = await db.prepare(x).all();")).toHaveLength(1);
+    expect(dbCalls("await database(c.env)\n  .prepare(sql)")).toHaveLength(1);
+    expect(dbCalls("await db.batch([a, b]);")).toHaveLength(1);
+    expect(dbCalls('import { __test__ } from "../db/bookings.ts";')).toHaveLength(1);
+    expect(dbCalls("db.prepare(bookings.__test__.queries.page)")).toHaveLength(2);
+    expect(dbCalls("// db.prepare(x) in a comment\nconst s = 'call .prepare( later';")).toEqual([]);
+    expect(dbCalls("const prepared = prepareForm(input);")).toEqual([]);
   });
 
   // Prose shaped like "select ... from" is flagged on purpose: the check fails closed.
