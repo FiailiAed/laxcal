@@ -22,3 +22,10 @@ https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-a
 https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews
 
 WP0 status on this date: H0.3 done (verified by the Director). H0.1, H0.2 and H0.4 not done.
+
+## 2026-12-30
+
+| ID | Decision | Reason |
+| --- | --- | --- |
+| D22 | Staging uses its `workers.dev` address until laxcal.co is registered. Colin: "Yes, workers.dev" | laxcal.co is not bought yet, and a custom domain needs the domain on Cloudflare first |
+| D23 | Repo made public by Colin. Replaces D18 (no GitHub Pro) | Colin chose not to buy GitHub Pro. Public repos get environments, branch protection and required reviewers free |
