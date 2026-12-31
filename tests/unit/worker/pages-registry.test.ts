@@ -5,7 +5,11 @@ import { expect, it } from "vitest";
 import { pages } from "../../../scripts/pages.ts";
 import app from "../../../src/index.ts";
 
-type AnyApp = Hono<{ Bindings: { DB: D1Database } }>;
+// Only what the detector uses, so apps with any Variables type fit.
+type AnyApp = {
+  routes: Hono["routes"];
+  request(path: string, init: RequestInit, env: { DB: D1Database }): Response | Promise<Response>;
+};
 
 function patternToRegExp(path: string): RegExp {
   const body = path

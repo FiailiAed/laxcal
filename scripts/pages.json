@@ -1,1 +1,5 @@
-[]
+[
+  { "name": "home", "path": "/" },
+  { "name": "privacy", "path": "/privacy" },
+  { "name": "terms", "path": "/terms" }
+]
