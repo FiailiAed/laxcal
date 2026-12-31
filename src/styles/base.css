@@ -141,3 +141,18 @@ input {
   border-color: var(--text);
   font-style: italic;
 }
+.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.check input {
+  width: auto;
+  min-height: 1.5rem;
+}
+.check label {
+  font-weight: 400;
+}
+form + form {
+  margin-top: 1.5rem;
+}

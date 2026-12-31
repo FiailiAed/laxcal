@@ -1,11 +1,13 @@
 // Copyright 1822 LACROSSE LLC
 // organizations. Trainer-facing functions take orgId first (SEC4).
-import type { Sql } from "../platform/sql.ts";
+import type { Db } from "../platform/sql.ts";
+import { unwrap } from "./handle.ts";
 
 /** Exported functions that are not scoped by an organization, and why. */
 export const UNSCOPED = [
   "getOrgBySlug", // public: the slug in the URL is how a booker names the organization
   "createOrganization", // creates the organization, so no orgId exists yet
+  "createOrganizationWithOwner", // /app/start: creates the organization and its first member
 ] as const;
 
 export type Organization = {
@@ -36,14 +38,16 @@ const queries = {
   byId: `SELECT ${COLUMNS} FROM organizations WHERE id = ?`,
   insert: `INSERT INTO organizations (id, slug, name, tz, marketing_consent_at, created_at)
     VALUES (?, ?, ?, ?, ?, ?)`,
+  insertOwner: `INSERT INTO memberships (org_id, user_id, role, created_at)
+    VALUES (?1, ?2, 'owner', ?3)`,
 } as const;
 
-export function getOrgBySlug(slug: string, db: Sql): Promise<Organization | null> {
-  return db.prepare(queries.bySlug).bind(slug).first<Organization>();
+export function getOrgBySlug(slug: string, db: Db): Promise<Organization | null> {
+  return unwrap(db).prepare(queries.bySlug).bind(slug).first<Organization>();
 }
 
-export function getOrganization(orgId: string, db: Sql): Promise<Organization | null> {
-  return db.prepare(queries.byId).bind(orgId).first<Organization>();
+export function getOrganization(orgId: string, db: Db): Promise<Organization | null> {
+  return unwrap(db).prepare(queries.byId).bind(orgId).first<Organization>();
 }
 
 export type NewOrganization = {
@@ -55,11 +59,37 @@ export type NewOrganization = {
   createdAt: number;
 };
 
-export async function createOrganization(org: NewOrganization, db: Sql): Promise<void> {
-  await db
+export async function createOrganization(org: NewOrganization, db: Db): Promise<void> {
+  await unwrap(db)
     .prepare(queries.insert)
     .bind(org.id, org.slug, org.name, org.tz, org.marketingConsentAt, org.createdAt)
     .run();
+}
+
+/**
+ * AC-4.3: the organization and the creator's owner membership in one D1 batch (one transaction).
+ * Returns false, writing nothing, when the slug is taken (the UNIQUE constraint aborts the batch).
+ */
+export async function createOrganizationWithOwner(
+  org: NewOrganization,
+  ownerId: string,
+  db: Db,
+): Promise<boolean> {
+  const sql = unwrap(db);
+  try {
+    await sql.batch([
+      sql
+        .prepare(queries.insert)
+        .bind(org.id, org.slug, org.name, org.tz, org.marketingConsentAt, org.createdAt),
+      sql.prepare(queries.insertOwner).bind(org.id, ownerId, org.createdAt),
+    ]);
+    return true;
+  } catch (e) {
+    if (e instanceof Error && /UNIQUE constraint failed: organizations\.slug/.test(e.message)) {
+      return false;
+    }
+    throw e;
+  }
 }
 
 /** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */

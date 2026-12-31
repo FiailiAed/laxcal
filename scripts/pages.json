@@ -1,5 +1,6 @@
 [
   { "name": "home", "path": "/" },
   { "name": "privacy", "path": "/privacy" },
-  { "name": "terms", "path": "/terms" }
+  { "name": "terms", "path": "/terms" },
+  { "name": "login", "path": "/login" }
 ]

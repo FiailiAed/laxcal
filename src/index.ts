@@ -1,25 +1,39 @@
 // Copyright 1822 LACROSSE LLC
 import { Hono } from "hono";
+import type { AppDeps, AppEnv } from "./platform/context.ts";
+import { defaultDeps } from "./platform/context.ts";
 import { pingDatabase } from "./platform/database.ts";
-import type { Env } from "./platform/env.ts";
-import { type HeaderVariables, securityHeaders } from "./platform/headers.ts";
+import { securityHeaders } from "./platform/headers.ts";
+import { appGuard, appRoutes } from "./routes/app/index.ts";
+import { loginRoutes } from "./routes/public/login.ts";
 import { staticPages } from "./routes/public/static.ts";
+import { authRoutes } from "./routes/system/auth.ts";
 import { healthz } from "./routes/system/healthz.ts";
 
-const app = new Hono<{ Bindings: Env; Variables: HeaderVariables }>();
+/** The Worker app. Tests pass their own deps (a fake Google, a fixed clock). */
+export function createApp(deps: AppDeps = defaultDeps) {
+  const app = new Hono<AppEnv>();
 
-// SEC7: first, so it also covers 404s and errors.
-app.use("*", securityHeaders());
+  // SEC7: first, so it also covers 404s, redirects and errors.
+  app.use("*", securityHeaders());
+  // AC-4.5: every /app path, matched or not, needs a session. Other paths skip it.
+  app.use("*", appGuard(deps));
 
-app.route("/", staticPages);
+  app.route("/", staticPages);
+  app.route("/", loginRoutes);
+  app.route("/", authRoutes(deps));
+  app.route("/", appRoutes(deps));
 
-app.get("/healthz", (c) =>
-  healthz(async () => {
-    const start = performance.now();
-    const ok = await pingDatabase(c.env);
-    c.set("dbMs", performance.now() - start);
-    return ok;
-  })(c),
-);
+  app.get("/healthz", (c) =>
+    healthz(async () => {
+      const start = performance.now();
+      const ok = await pingDatabase(c.env);
+      c.set("dbMs", performance.now() - start);
+      return ok;
+    })(c),
+  );
 
-export default app;
+  return app;
+}
+
+export default createApp();

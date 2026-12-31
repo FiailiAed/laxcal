@@ -1,0 +1,42 @@
+// Copyright 1822 LACROSSE LLC
+// C1 for /app/start: it needs a session, so scripts/budget.ts (which fetches without cookies)
+// cannot reach it. This renders its worst case and judges it the same way: Brotli q4 (D24).
+import { readFileSync } from "node:fs";
+import { expect, it, vi } from "vitest";
+import { LIMIT, measure, WARN } from "../../../scripts/lib/budget-core.ts";
+
+// Wrangler inlines the stylesheet as text; give Vitest the same text.
+vi.mock("../../../src/styles/base.css", () => ({
+  default: readFileSync("src/styles/base.css", "utf8"),
+}));
+
+it("/app/start and /app at their worst case are within C1 at Brotli q4", async () => {
+  const { appStartPage } = await import("../../../src/views/pages/app-start.tsx");
+  const { appHomePage } = await import("../../../src/views/pages/app-home.tsx");
+  const csrf = "A".repeat(43);
+  // Every field at its longest, every error shown.
+  const start = appStartPage(
+    "n".repeat(24),
+    csrf,
+    {
+      name: "N".repeat(80),
+      slug: "s".repeat(40),
+      tz: "America/Argentina/ComodRivadavia",
+      consent: true,
+    },
+    {
+      form: "That link name is taken. Choose another.",
+      name: "Use at most 80 characters.",
+      slug: "Use lower-case letters, digits and single hyphens, starting and ending with a letter or digit.",
+      tz: "Enter a time zone such as America/New_York.",
+    },
+  );
+  const home = appHomePage("n".repeat(24), csrf, "N".repeat(80));
+  for (const html of [start, home]) {
+    expect(html).toContain("/* Copyright 1822 LACROSSE LLC */"); // the real CSS is inlined
+    const m = measure(html);
+    expect(m.q4).toBeLessThanOrEqual(LIMIT);
+    expect(m.q4).toBeLessThanOrEqual(WARN);
+    console.log(`brotli q4 ${m.q4} bytes, raw ${m.raw}`);
+  }
+});

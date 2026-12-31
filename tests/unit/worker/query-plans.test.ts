@@ -3,7 +3,6 @@
 // EXPLAIN QUERY PLAN, and no step may be a full SCAN of a table: every table access is a SEARCH
 // on an index or primary key. (tests/unit/node/db-modules.test.ts checks that every src/db module
 // with queries is imported here.)
-import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as admin from "../../../src/db/admin.ts";
 import * as availability from "../../../src/db/availability.ts";
@@ -12,10 +11,11 @@ import * as health from "../../../src/db/health.ts";
 import * as occurrences from "../../../src/db/occurrences.ts";
 import * as organizations from "../../../src/db/organizations.ts";
 import * as sessionTypes from "../../../src/db/session-types.ts";
+import * as sessions from "../../../src/db/sessions.ts";
 import * as users from "../../../src/db/users.ts";
-import { database } from "../../../src/platform/database.ts";
+import { rawSql } from "../../fixtures/db/raw.ts";
 
-const db = database(env);
+const db = rawSql;
 
 const MODULES = {
   admin,
@@ -24,6 +24,7 @@ const MODULES = {
   health,
   occurrences,
   organizations,
+  sessions,
   sessionTypes,
   users,
 };
