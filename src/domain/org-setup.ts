@@ -68,3 +68,15 @@ export function checkTimeZone(input: string): Checked<string> {
     return { ok: false, error: "Enter a time zone such as America/New_York." };
   }
 }
+
+/** Longest form value shown back on a re-rendered /app/start, so a huge post cannot bloat the page (C1). */
+export const ECHO_MAX = { name: 2 * NAME_MAX, slug: SLUG_MAX + 10, tz: 64 } as const;
+
+/** The submitted text values, clipped for re-display. Validation always sees the full input. */
+export function clipForEcho(v: { name: string; slug: string; tz: string }) {
+  return {
+    name: v.name.slice(0, ECHO_MAX.name),
+    slug: v.slug.slice(0, ECHO_MAX.slug),
+    tz: v.tz.slice(0, ECHO_MAX.tz),
+  };
+}

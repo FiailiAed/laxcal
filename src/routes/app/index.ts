@@ -2,9 +2,9 @@
 // /app routes (PLAN 9.1, trainer). Every one needs a session (AC-4.5).
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { newId } from "../../db/ids.ts";
-import { createOrganizationWithOwner, getOrgBySlug } from "../../db/organizations.ts";
+import { createOrganizationWithOwner } from "../../db/organizations.ts";
 import { listMembershipsForUser } from "../../db/users.ts";
-import { checkName, checkSlug, checkTimeZone } from "../../domain/org-setup.ts";
+import { checkName, checkSlug, checkTimeZone, clipForEcho } from "../../domain/org-setup.ts";
 import type { AppDeps, AppEnv } from "../../platform/context.ts";
 import { database } from "../../platform/database.ts";
 import { csrfValid, loadSession, type Session } from "../../platform/session.ts";
@@ -93,26 +93,29 @@ export function appRoutes(deps: AppDeps) {
       if ((await timedDb(c, listMembershipsForUser(s.userId, db))).length > 0) {
         return c.redirect("/app", 303);
       }
-      const values: StartValues = {
+      const input = {
         name: field(form, "name"),
         slug: field(form, "slug"),
         tz: field(form, "tz"),
+      };
+      // Shown back on error, clipped so a huge post cannot bloat the page past C1.
+      const values: StartValues = {
+        ...clipForEcho(input),
         consent: field(form, "marketing_consent") === "1",
       };
-      const name = checkName(values.name);
-      const slug = checkSlug(values.slug);
-      const tz = checkTimeZone(values.tz);
-      const errors: StartErrors = {};
-      if (!name.ok) errors.name = name.error;
-      if (!slug.ok) errors.slug = slug.error;
-      else if (await timedDb(c, getOrgBySlug(slug.value, db))) {
-        errors.slug = "That link name is taken. Choose another.";
-      }
-      if (!tz.ok) errors.tz = tz.error;
-      if (!name.ok || !slug.ok || !tz.ok || errors.slug) {
+      const name = checkName(input.name);
+      const slug = checkSlug(input.slug);
+      const tz = checkTimeZone(input.tz);
+      if (!name.ok || !slug.ok || !tz.ok) {
+        const errors: StartErrors = {};
+        if (!name.ok) errors.name = name.error;
+        if (!slug.ok) errors.slug = slug.error;
+        if (!tz.ok) errors.tz = tz.error;
         return html(c, () => appStartPage(c.get("nonce"), s.csrf, values, errors), 400);
       }
       const now = deps.now();
+      // Uniqueness is decided by the batch itself (the UNIQUE constraint), so a slug taken by a
+      // concurrent request between any check and the insert still gets the "taken" answer.
       const created = await timedDb(
         c,
         createOrganizationWithOwner(

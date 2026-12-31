@@ -1,0 +1,159 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Set up your organization | LAXCAL</title><meta name="description" content="Create your LAXCAL organization."/><meta property="og:title" content="Set up your organization | LAXCAL"/><meta property="og:description" content="Create your LAXCAL organization."/><style nonce="fixture-nonce-000000000=">/* Copyright 1822 LACROSSE LLC */
+:root {
+  --primary: #0b5d56;
+  --bg: #fff;
+  --text: #101820;
+}
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    1rem / 1.5 system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+main,
+footer {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+footer {
+  border-top: 2px solid var(--primary);
+  font-size: 0.875rem;
+}
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+  margin: 0.5rem 0 1rem;
+}
+h2 {
+  font-size: 1.125rem;
+  margin: 1.5rem 0 0.5rem;
+}
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--primary);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+button,
+.button,
+input {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border-radius: 0.375rem;
+  min-height: 2.75rem;
+}
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border: 2px solid var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.field {
+  margin: 0 0 1rem;
+}
+label {
+  display: block;
+  font-weight: 600;
+}
+input {
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid var(--text);
+}
+.hint,
+.error {
+  margin: 0.25rem 0;
+  font-size: 0.875rem;
+}
+.error {
+  font-weight: 600;
+}
+[aria-invalid="true"] {
+  border-width: 3px;
+}
+.notice {
+  border-left: 0.375rem solid var(--primary);
+  padding: 0.5rem 0.75rem;
+  margin: 1rem 0;
+}
+.times,
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.time {
+  display: inline-block;
+  padding: 0.625rem 0.875rem;
+  border: 2px solid var(--primary);
+  border-radius: 0.375rem;
+}
+.pager {
+  justify-content: space-between;
+  align-items: center;
+  margin: 1rem 0;
+}
+.pager a {
+  display: inline-block;
+  padding: 0.625rem 0;
+}
+.cell {
+  display: block;
+  padding: 0.25rem 0.5rem;
+  border: 2px solid var(--primary);
+  border-radius: 0.25rem;
+}
+.cell-open {
+  border-style: dashed;
+}
+.cell-booked {
+  background: var(--text);
+  color: var(--bg);
+}
+.cell-busy {
+  border-width: 1px;
+  border-style: dotted;
+  border-color: var(--text);
+  font-style: italic;
+}
+.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.check input {
+  width: auto;
+  min-height: 1.5rem;
+}
+.check label {
+  font-weight: 400;
+}
+form + form {
+  margin-top: 1.5rem;
+}
+</style></head><body><main><h1>Set up your organization</h1><p class="notice" role="alert">That link name is taken. Choose another.</p><form method="post" action="/app/start"><input type="hidden" name="_csrf" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/><div class="field"><label for="name">Organization name</label><input id="name" name="name" type="text" value="NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN" required="" autocomplete="organization" aria-describedby="name-error" aria-invalid="true"/><p class="error" id="name-error">Use at most 80 characters.</p></div><div class="field"><label for="slug">Link name</label><p class="hint" id="slug-hint">Your booking page is laxcal.co/ and this name. 3 to 40 lower-case letters, digits or hyphens.</p><input id="slug" name="slug" type="text" value="a--b" required="" aria-describedby="slug-hint slug-error" aria-invalid="true"/><p class="error" id="slug-error">Use lower-case letters, digits and single hyphens, starting and ending with a letter or digit.</p></div><div class="field"><label for="tz">Time zone</label><p class="hint" id="tz-hint">For example America/New_York or America/Chicago.</p><input id="tz" name="tz" type="text" value="Mars/Olympus" required="" aria-describedby="tz-hint tz-error" aria-invalid="true"/><p class="error" id="tz-error">Enter a time zone such as America/New_York.</p></div><div class="field check"><input type="checkbox" id="consent" name="marketing_consent" value="1" checked=""/><label for="consent">[[LEGAL: marketing consent]]</label></div><button type="submit">Create organization</button></form><form method="post" action="/auth/logout"><input type="hidden" name="_csrf" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/><button type="submit">Sign out</button></form></main><footer><a href="/">Powered by LAXCAL</a></footer></body></html>

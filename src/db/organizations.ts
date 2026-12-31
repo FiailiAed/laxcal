@@ -68,7 +68,9 @@ export async function createOrganization(org: NewOrganization, db: Db): Promise<
 
 /**
  * AC-4.3: the organization and the creator's owner membership in one D1 batch (one transaction).
- * Returns false, writing nothing, when the slug is taken (the UNIQUE constraint aborts the batch).
+ * Returns false, writing nothing, when the slug is taken. That is decided by looking the slug up
+ * again after the batch failed (the batch rolled back), not by the error text, which D1 may word
+ * differently. Any other failure is rethrown.
  */
 export async function createOrganizationWithOwner(
   org: NewOrganization,
@@ -85,9 +87,7 @@ export async function createOrganizationWithOwner(
     ]);
     return true;
   } catch (e) {
-    if (e instanceof Error && /UNIQUE constraint failed: organizations\.slug/.test(e.message)) {
-      return false;
-    }
+    if (await getOrgBySlug(org.slug, db)) return false;
     throw e;
   }
 }

@@ -10,6 +10,22 @@ vi.mock("../../../src/styles/base.css", () => ({
   default: readFileSync("src/styles/base.css", "utf8"),
 }));
 
+it("a 50 kB post re-renders /app/start within C1 at Brotli q4 (values clipped)", async () => {
+  const { appStartPage } = await import("../../../src/views/pages/app-start.tsx");
+  const { clipForEcho, ECHO_MAX } = await import("../../../src/domain/org-setup.ts");
+  const huge = "x".repeat(50_000);
+  const values = { ...clipForEcho({ name: huge, slug: huge, tz: huge }), consent: true };
+  expect(values.name).toHaveLength(ECHO_MAX.name);
+  expect(values.slug).toHaveLength(ECHO_MAX.slug);
+  expect(values.tz).toHaveLength(ECHO_MAX.tz);
+  const html = appStartPage("n".repeat(24), "A".repeat(43), values, {
+    name: "Use at most 80 characters.",
+    slug: "Use 3 to 40 characters.",
+    tz: "Enter a time zone.",
+  });
+  expect(measure(html).q4).toBeLessThanOrEqual(WARN);
+});
+
 it("/app/start and /app at their worst case are within C1 at Brotli q4", async () => {
   const { appStartPage } = await import("../../../src/views/pages/app-start.tsx");
   const { appHomePage } = await import("../../../src/views/pages/app-home.tsx");

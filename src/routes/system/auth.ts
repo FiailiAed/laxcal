@@ -23,7 +23,7 @@ import {
   SESSION_SECONDS,
   setCookie,
 } from "../../platform/cookies.ts";
-import { randomToken, safeEqual } from "../../platform/crypto.ts";
+import { randomToken, safeEqual, sha256Hex } from "../../platform/crypto.ts";
 import { database } from "../../platform/database.ts";
 import { createGoogleOidc, googleConfig, pkceChallenge } from "../../platform/google-oidc.ts";
 import { csrfValid, loadSession, newSessionToken } from "../../platform/session.ts";
@@ -34,6 +34,7 @@ type Ctx = Context<AppEnv>;
 const ISSUER = "https://accounts.google.com";
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+const SESSION_TOKEN = TOKEN;
 
 type Flow = { state: string; nonce: string; verifier: string };
 
@@ -79,6 +80,7 @@ export function authRoutes(deps: AppDeps) {
 
   return new Hono<AppEnv>()
     .get("/auth/google/start", async (c) => {
+      // TODO(WP13, SEC5): rate limit to 10 sign-in starts per IP per hour (AC-13.3).
       const cfg = googleConfig(c.env);
       if (!cfg) return notConfigured(c);
       const flow = { state: randomToken(), nonce: randomToken(), verifier: randomToken() };
@@ -121,27 +123,38 @@ export function authRoutes(deps: AppDeps) {
       const db = database(c.env);
       const { identity } = result;
       const dbStart = performance.now();
-      const userId = await upsertUserByGoogleSub(
-        {
-          id: newId(),
-          googleSub: identity.sub,
-          email: identity.email,
-          name: identity.name,
-          createdAt: now,
-        },
-        db,
-      );
-      const { token, tokenHash } = await newSessionToken();
-      await createSession(
-        { tokenHash, userId, expiresAt: now + SESSION_SECONDS, createdAt: now },
-        db,
-      );
-      const memberships = await listMembershipsForUser(userId, db);
-      addDb(c, dbStart);
-      return redirect(c, memberships.length > 0 ? "/app" : "/app/start", [
-        setCookie(SESSION_COOKIE, token, SESSION_SECONDS),
-        clearFlow,
-      ]);
+      let target: string;
+      let token: string;
+      try {
+        // A session cookie the browser still holds is ended first, so signing in again (or as
+        // someone else) never leaves the old session usable.
+        const old = readCookie(c.req.header("cookie"), SESSION_COOKIE);
+        if (old && SESSION_TOKEN.test(old)) await deleteSession(await sha256Hex(old), db);
+        const userId = await upsertUserByGoogleSub(
+          {
+            id: newId(),
+            googleSub: identity.sub,
+            email: identity.email,
+            name: identity.name,
+            createdAt: now,
+          },
+          db,
+        );
+        const fresh = await newSessionToken();
+        token = fresh.token;
+        await createSession(
+          { tokenHash: fresh.tokenHash, userId, expiresAt: now + SESSION_SECONDS, createdAt: now },
+          db,
+        );
+        const memberships = await listMembershipsForUser(userId, db);
+        target = memberships.length > 0 ? "/app" : "/app/start";
+      } catch {
+        // D1 failed: still clear the flow cookie and answer like any other failed sign-in.
+        return fail("db");
+      } finally {
+        addDb(c, dbStart);
+      }
+      return redirect(c, target, [setCookie(SESSION_COOKIE, token, SESSION_SECONDS), clearFlow]);
     })
 
     .post("/auth/logout", async (c) => {

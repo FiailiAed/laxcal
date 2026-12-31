@@ -3,9 +3,11 @@
 // the /app guard (AC-4.5). Google is a fake (tests/fixtures/google.ts): no test calls Google.
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createOrganizationWithOwner } from "../../../src/db/organizations.ts";
 import { RESERVED_SLUGS } from "../../../src/domain/org-setup.ts";
 import { createApp } from "../../../src/index.ts";
 import { sha256Hex } from "../../../src/platform/crypto.ts";
+import { database } from "../../../src/platform/database.ts";
 import { FIXTURE_NOW } from "../../fixtures/db/core.ts";
 import { rawSql } from "../../fixtures/db/raw.ts";
 import {
@@ -354,6 +356,42 @@ describe("AC-4.1: authorization code flow with PKCE, state and nonce", () => {
     expect(t.google.calls).toEqual({ token: 0, jwks: 0 });
   });
 
+  it("a D1 failure in the callback is a failed sign-in that still clears the flow cookie", async () => {
+    const broken = Object.assign({}, configured, {
+      DB: {
+        prepare() {
+          throw new Error("D1 unavailable");
+        },
+        batch() {
+          throw new Error("D1 unavailable");
+        },
+      },
+    });
+    const t = await setup(broken);
+    const { res } = await t.signIn();
+    expectFailed(res);
+    expect(logs).toContain("sign-in failed: db");
+  });
+
+  it("signing in again ends the session the browser presented", async () => {
+    const t = await setup();
+    const first = await t.signIn();
+    const oldHash = await sha256Hex(first.token);
+    const s = await t.start();
+    const code = t.google.authorize(s.location, { claims: { sub: first.sub } });
+    const res = await t.request(`/auth/google/callback?state=${s.state}&code=${code}`, {
+      headers: { cookie: `${s.flow}; ${first.cookie}` },
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/app/start");
+    const old = await rawSql
+      .prepare("SELECT token_hash FROM auth_sessions WHERE token_hash = ?")
+      .bind(oldHash)
+      .first();
+    expect(old).toBeNull();
+    expect((await t.request("/app/start", { headers: { cookie: first.cookie } })).status).toBe(303);
+  });
+
   it("SEC10: no code, token, cookie or email reaches the logs", async () => {
     const t = await setup();
     const ok = await t.signIn();
@@ -661,7 +699,9 @@ describe("AC-4.3 and AC-4.4: /app/start creates the organization", () => {
     expect(body).toContain("&lt;script&gt;");
   });
 
-  it("a taken slug is rejected", async () => {
+  it("a taken slug is 400 'taken', decided by the insert itself (the race path)", async () => {
+    // The route does no separate existence check: a slug taken by any earlier or concurrent
+    // request is caught when the batch hits the UNIQUE constraint, so this is the race path.
     const first = await signedIn();
     const sl = slug();
     await first.post({ name: "First", slug: sl, tz: "UTC" });
@@ -669,5 +709,67 @@ describe("AC-4.3 and AC-4.4: /app/start creates the organization", () => {
     const res = await second.post({ name: "Second", slug: sl, tz: "UTC" });
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("That link name is taken. Choose another.");
+    const rows = await rawSql
+      .prepare(
+        "SELECT o.name, (SELECT COUNT(*) FROM memberships m WHERE m.user_id = ?) AS n FROM organizations o WHERE o.slug = ?",
+      )
+      .bind(second.userId ?? "", sl)
+      .all();
+    expect(rows.results).toEqual([{ name: "First", n: 0 }]);
+  });
+
+  it("createOrganizationWithOwner returns false for a taken slug and writes nothing", async () => {
+    const { userId } = await signedIn();
+    const sl = slug();
+    const db = database(configured);
+    const org = (id: string) => ({
+      id,
+      slug: sl,
+      name: id,
+      tz: "UTC",
+      marketingConsentAt: null,
+      createdAt: FIXTURE_NOW,
+    });
+    expect(await createOrganizationWithOwner(org("race-a"), userId ?? "", db)).toBe(true);
+    expect(await createOrganizationWithOwner(org("race-b"), userId ?? "", db)).toBe(false);
+    expect(
+      await rawSql.prepare("SELECT id FROM organizations WHERE id = 'race-b'").first(),
+    ).toBeNull();
+    const m = await rawSql
+      .prepare("SELECT COUNT(*) AS n FROM memberships WHERE org_id = 'race-b'")
+      .first<{ n: number }>();
+    expect(m?.n).toBe(0);
+  });
+
+  it("createOrganizationWithOwner rethrows a failure that is not a taken slug, and rolls back", async () => {
+    const sl = slug();
+    const db = database(configured);
+    // The owner does not exist, so the membership insert fails its foreign key.
+    await expect(
+      createOrganizationWithOwner(
+        { id: "fk-org", slug: sl, name: "FK", tz: "UTC", marketingConsentAt: null, createdAt: 1 },
+        "no-such-user",
+        db,
+      ),
+    ).rejects.toThrow();
+    expect(
+      await rawSql.prepare("SELECT id FROM organizations WHERE slug = ?").bind(sl).first(),
+    ).toBeNull();
+  });
+
+  it("a 50 kB name gives a small 400 page: echoed values are clipped (C1)", async () => {
+    const { post } = await signedIn();
+    const res = await post({
+      name: "N".repeat(50_000),
+      slug: "s".repeat(50_000),
+      tz: "T".repeat(50_000),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.text();
+    expect(body).toContain("Use at most 80 characters.");
+    expect(body).toContain(`value="${"N".repeat(160)}"`);
+    expect(body).not.toContain("N".repeat(161));
+    // Raw bytes under 13,000 bound Brotli q4 under the 14,000 limit; the node test measures q4.
+    expect(new TextEncoder().encode(body).length).toBeLessThan(13_000);
   });
 });
