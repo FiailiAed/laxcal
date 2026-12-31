@@ -2,7 +2,8 @@
 // bookings as read by the booker page, the bookings page and the week view. Writes belong to the
 // claim batch and the state machine (PLAN 8.2, 8.3). Trainer-facing functions take orgId first
 // (SEC4). Booker email and phone are returned to callers only; they MUST NOT be logged (SEC10).
-import type { Sql } from "../platform/sql.ts";
+import type { Db } from "../platform/sql.ts";
+import { unwrap } from "./handle.ts";
 import { live } from "./live.ts";
 
 export const UNSCOPED = [
@@ -113,8 +114,8 @@ const queries = {
 } as const;
 
 /** GET /b/{token}: the booking whose manage token hashes to tokenHash (SHA-256, hex). */
-export function getBookingByTokenHash(tokenHash: string, db: Sql): Promise<BookerBooking | null> {
-  return db.prepare(queries.byToken).bind(tokenHash).first<BookerBooking>();
+export function getBookingByTokenHash(tokenHash: string, db: Db): Promise<BookerBooking | null> {
+  return unwrap(db).prepare(queries.byToken).bind(tokenHash).first<BookerBooking>();
 }
 
 /**
@@ -124,10 +125,10 @@ export function getBookingByTokenHash(tokenHash: string, db: Sql): Promise<Booke
 export async function listBookingsPage(
   orgId: string,
   page: number,
-  db: Sql,
+  db: Db,
 ): Promise<{ rows: BookingRow[]; hasNext: boolean }> {
   const n = pageNumber(page);
-  const { results } = await db
+  const { results } = await unwrap(db)
     .prepare(queries.page)
     .bind(orgId, BOOKINGS_PAGE_SIZE + 1, (n - 1) * BOOKINGS_PAGE_SIZE)
     .all<BookingRow>();
@@ -150,10 +151,13 @@ export async function listWeekBookings(
   fromAt: number,
   toAt: number,
   now: number,
-  db: Sql,
+  db: Db,
 ): Promise<WeekBooking[]> {
   return (
-    await db.prepare(queries.week).bind(trainerId, fromAt, toAt, orgId, now).all<WeekBooking>()
+    await unwrap(db)
+      .prepare(queries.week)
+      .bind(trainerId, fromAt, toAt, orgId, now)
+      .all<WeekBooking>()
   ).results;
 }
 

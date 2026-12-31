@@ -52,7 +52,7 @@ describe("SEC4: orgId first in src/db", () => {
       expect(typeof mod[name], `${f}: UNSCOPED lists missing export ${name}`).toBe("function");
     }
     // Helpers that are not queries take no database handle and are exempt by name.
-    const helpers = new Set(["live", "base32", "newId"]);
+    const helpers = new Set(["live", "base32", "newId", "unwrap"]);
     for (const [name, fn] of functions) {
       if (unscoped.has(name) || helpers.has(name)) continue;
       expect(firstParam(fn), `${f}: ${name} must take orgId first`).toBe("orgId");
@@ -74,7 +74,7 @@ describe("SEC4: orgId first in src/db", () => {
   });
 
   it("every src/db module is planned and isolation-tested by the Workers tests", () => {
-    const modules = files.filter((f) => !["ids.ts", "live.ts"].includes(f));
+    const modules = files.filter((f) => !["ids.ts", "live.ts", "handle.ts"].includes(f));
     for (const test of ["query-plans.test.ts", "org-isolation.test.ts"]) {
       const text = readFileSync(`tests/unit/worker/${test}`, "utf8");
       for (const f of modules)

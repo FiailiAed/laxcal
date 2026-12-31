@@ -19,3 +19,13 @@ export interface Sql {
   /** D1 runs a batch as one transaction: a failing statement rolls back the whole batch. */
   batch(statements: SqlStatement[]): Promise<{ meta: { changes: number } }[]>;
 }
+
+declare const DB_HANDLE: unique symbol;
+
+/**
+ * The database as code outside src/db holds it: an opaque handle with no methods, so a route
+ * cannot call `.prepare` or `.batch` (AC-3.2, SEC4). The compiler enforces this. Only
+ * src/db/handle.ts turns it back into `Sql`, and tests/unit/node/sql-outside-db.test.ts fails any
+ * import of that file from outside src/db.
+ */
+export type Db = { readonly [DB_HANDLE]: "laxcal-db" };

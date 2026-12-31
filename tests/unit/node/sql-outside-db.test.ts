@@ -70,7 +70,13 @@ function sqlLiterals(src: string): string[] {
 // Code outside src/db must not run SQL itself: no `.prepare(` or `.batch(` call on a database
 // handle, and no use of a db module's test-only `__test__` export (it holds the raw SQL text).
 // src/platform/database.ts only hands the binding over; it calls neither.
-const DB_CALLS: RegExp[] = [/\.\s*prepare\s*\(/, /\.\s*batch\s*\(/, /\b__test__\b/];
+// The opaque `Db` handle is unwrapped only by src/db/handle.ts, so no other file may import it.
+const DB_CALLS: RegExp[] = [/\.\s*prepare\s*\(/, /\.\s*batch\s*\(/, /\b__test__\b/, /\bunwrap\b/];
+
+/** Import specifiers that reach src/db/handle.ts. Read from the raw source (they are literals). */
+function handleImports(src: string): string[] {
+  return [...src.matchAll(/from\s+["']([^"']*\/db\/handle(?:\.ts)?)["']/g)].map((m) => m[1] ?? "");
+}
 
 function dbCalls(src: string): string[] {
   const { code } = split(src);
@@ -96,6 +102,17 @@ describe("AC-3.2: no SQL string outside src/db/", () => {
 
   it.each(files)("%s runs no SQL itself and uses no __test__ export", (f) => {
     expect(dbCalls(readFileSync(f, "utf8"))).toEqual([]);
+  });
+
+  it.each(files)("%s does not import src/db/handle.ts", (f) => {
+    expect(handleImports(readFileSync(f, "utf8"))).toEqual([]);
+  });
+
+  it("the handle import detector bites", () => {
+    expect(handleImports('import { unwrap } from "../../db/handle.ts";')).toHaveLength(1);
+    expect(handleImports("import { unwrap } from '../db/handle';")).toHaveLength(1);
+    expect(handleImports('import { x } from "../db/handles-other.ts";')).toEqual([]);
+    expect(dbCalls("const s = unwrap(db);")).toHaveLength(1);
   });
 
   it("the call detector bites on prepare, batch and __test__, and not on comments or text", () => {

@@ -1,6 +1,7 @@
 // Copyright 1822 LACROSSE LLC
 // GET /admin: weekly counts across all organizations. Admin only (allowlist, WP15).
-import type { Sql } from "../platform/sql.ts";
+import type { Db } from "../platform/sql.ts";
+import { unwrap } from "./handle.ts";
 
 export const UNSCOPED = [
   "weeklyCounts", // admin: counts across every organization by design
@@ -31,8 +32,8 @@ const queries = {
 } as const;
 
 /** Counts per week for `weeks` weeks starting at fromAt (unix seconds, e.g. a Monday 00:00 UTC). */
-export async function weeklyCounts(fromAt: number, weeks: number, db: Sql): Promise<WeekCounts[]> {
-  const { results } = await db
+export async function weeklyCounts(fromAt: number, weeks: number, db: Db): Promise<WeekCounts[]> {
+  const { results } = await unwrap(db)
     .prepare(queries.weekly)
     .bind(fromAt, fromAt + weeks * WEEK)
     .all<{ week: number; name: AdminEvent; n: number }>();
