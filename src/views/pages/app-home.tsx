@@ -12,6 +12,14 @@ export function appHomePage(nonce: string, csrf: string, orgName: string): strin
       <>
         <h1>{orgName}</h1>
         <p>You are signed in.</p>
+        <ul>
+          <li>
+            <a href="/app/sessions">Session types</a>
+          </li>
+          <li>
+            <a href="/app/hours">Hours</a>
+          </li>
+        </ul>
         <SignOut csrf={csrf} />
       </>
     ),

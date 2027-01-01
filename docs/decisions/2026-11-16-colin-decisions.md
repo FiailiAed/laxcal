@@ -36,3 +36,6 @@ WP0 status on this date: H0.3 done (verified by the Director). H0.1, H0.2 and H0
 | --- | --- | --- |
 | D24 | Judge C1 at Brotli quality 4. Colin: "Judge at Brotli q4" | Staging measurement at G1: Cloudflare's Brotli matches CI q4 to within 1 byte; q11 undercounted real bytes by 22% to 37% |
 | D25 | WP4's security review ran on claude-opus-5-5, not claude-fable-5-2. Colin: "Use Opus instead" | Fable was out of usage credits. The Opus session was fresh and separate from the Review agent |
+| D26 | Overrides are wall time in the organization's zone; WP6 reads them that way. Colin: "Yes" | `availability_overrides` has no `tz` column, and no migration in WP5 |
+| D27 | Any organization member may manage locations for now. Colin: "Yes for now, will want to scope permissions for trainers that are not admins of the organization" | Locations are shared by the organization; role scoping comes later |
+| D28 | Cap 50 locations per organization (Colin: "Yes") and 50 running weekly rules per trainer (WP5 review S1) | Keeps /app/sessions and /app/hours bounded under C1 |

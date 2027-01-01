@@ -2,5 +2,41 @@
   { "name": "home", "path": "/" },
   { "name": "privacy", "path": "/privacy" },
   { "name": "terms", "path": "/terms" },
-  { "name": "login", "path": "/login" }
+  { "name": "login", "path": "/login" },
+  {
+    "name": "app-sessions",
+    "path": "/app/sessions",
+    "fixtureSql": "tests/fixtures/budget/lists.sql",
+    "signedIn": true
+  },
+  {
+    "name": "app-session-edit",
+    "path": "/app/sessions/o4qtyad7wipu2ydghuqmovtol4",
+    "fixtureSql": "tests/fixtures/budget/lists.sql",
+    "signedIn": true
+  },
+  {
+    "name": "app-location-edit",
+    "path": "/app/locations/ktjtwfqerdx5nfnqhadgydbz7m",
+    "fixtureSql": "tests/fixtures/budget/lists.sql",
+    "signedIn": true
+  },
+  {
+    "name": "app-hours",
+    "path": "/app/hours",
+    "fixtureSql": "tests/fixtures/budget/lists.sql",
+    "signedIn": true
+  },
+  {
+    "name": "app-rule-edit",
+    "path": "/app/hours/rules/y67bydhn3fhxlmxocf6h3mx6zq",
+    "fixtureSql": "tests/fixtures/budget/lists.sql",
+    "signedIn": true
+  },
+  {
+    "name": "app-override-edit",
+    "path": "/app/hours/overrides/lkihxm2dydtitbzjhmvtwaj2iq",
+    "fixtureSql": "tests/fixtures/budget/lists.sql",
+    "signedIn": true
+  }
 ]

@@ -4,11 +4,11 @@
 //
 // Text lengths are the longest the forms will accept. WP5 owns validation; these are the maxima it
 // is expected to enforce (listed in the WP3 pull request): organization, session type and location
-// names 80 characters, address 160, booker name 80, athlete first name 40, email 254.
+// names 80 characters, address 200, booker name 80, athlete first name 40, email 254.
 import { ADMIN_EVENTS } from "../../../src/db/admin.ts";
 import { DAY, FIXTURE_NOW, type Fixture, fakeHash, fid, long, pad, type Row } from "./core.ts";
 
-export const MAX = { name: 80, address: 160, bookerName: 80, athlete: 40, email: 254 } as const;
+export const MAX = { name: 80, address: 200, bookerName: 80, athlete: 40, email: 254 } as const;
 
 const HOUR = 3600;
 const TZ = "America/New_York";
@@ -18,6 +18,14 @@ const EST = 5 * HOUR;
 /** The known token of the confirmed-booking fixture (base64url of 16 bytes, SEC3) and its hash. */
 export const CONFIRMED_LINK = "Zml4dHVyZS1ib29raW5nMQ"; // gitleaks:allow (fixture, not a secret)
 export const LINK_HASH = "cca00b86c9e1c493cfb3d2e5bbb2598c272fea5f4f6e06451d57db50bcb9286d"; // gitleaks:allow
+
+/**
+ * The signed-in trainer of the lists fixture: scripts/budget.ts sends this cookie to measure the
+ * /app pages. It exists only in a local D1 that the fixture was applied to (SEC9); not a secret.
+ */
+export const LISTS_SESSION = "budget-fixture-session-not-a-secret-0000000"; // gitleaks:allow
+export const LISTS_SESSION_HASH =
+  "eac7f530b967594561a3d03cb81563c70c49e55e163fe0173a5e1f3063830524"; // gitleaks:allow
 
 export type OrgBase = { orgId: string; slug: string; trainerId: string; rows: Fixture["rows"] };
 
@@ -422,6 +430,14 @@ export function listsFixture(): Fixture {
       organizations: b.rows.organizations,
       users: [...(b.rows.users ?? []), ...members],
       memberships: [...(b.rows.memberships ?? []), ...memberships],
+      auth_sessions: [
+        {
+          token_hash: LISTS_SESSION_HASH,
+          user_id: b.trainerId,
+          expires_at: FIXTURE_NOW + 30 * DAY,
+          created_at: FIXTURE_NOW,
+        },
+      ],
       locations: Array.from({ length: LIST_ROWS }, (_, i) => location(key, b.orgId, i)),
       session_types: Array.from({ length: LIST_ROWS }, (_, i) =>
         sessionType(key, b, i, { active: i % 4 === 3 ? 0 : 1 }),
