@@ -1,7 +1,8 @@
 // Copyright 1822 LACROSSE LLC
 // AC-6.2: property tests for the availability engine, at least 2,000 cases each. The seed is fixed
 // so a CI failure reproduces; fast-check prints the seed and the shrunk counterexample on failure.
-// fast-check 5 makes assert and sample async, so every call is awaited (an unawaited assert passes).
+// fast-check 5 makes assert and sample async, so every call is awaited (an unawaited assert
+// passes).
 // Reproduce with FC_SEED=<seed> npx vitest run tests/property/availability.property.test.ts
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
@@ -68,20 +69,23 @@ const frac = fc.integer({ min: 0, max: 9999 }).map((x) => x / 10_000);
  * quarters of the occurrences start at
  * one of 4 shared instants, so the same (session type, start) key often repeats.
  */
-function scenarioFor(zones: readonly string[]) {
+function scenarioFor(
+  zones: readonly string[],
+  opts: { bases?: readonly number[]; maxRangeDays?: number; times?: typeof ruleTimes } = {},
+) {
   return fc
     .record({
-      base: fc.constantFrom(...BASES),
+      base: fc.constantFrom(...(opts.bases ?? BASES)),
       orgTz: fc.constantFrom(...zones),
       ruleZones: fc.subarray([...zones], { minLength: 1, maxLength: 2 }),
       nowBeforeRangeMin: fc.integer({ min: -720, max: 2 * 1440 }),
       rangeStartOffsetMin: fc.integer({ min: -1440, max: 1440 }),
-      rangeDays: fc.integer({ min: 0, max: 6 }),
+      rangeDays: fc.integer({ min: 0, max: opts.maxRangeDays ?? 6 }),
       rules: fc.array(
         fc.record({
           everyDay: fc.boolean(),
           weekday: fc.integer({ min: 0, max: 6 }),
-          times: ruleTimes,
+          times: opts.times ?? ruleTimes,
           zone: fc.nat(),
           validFrom: fc.option(fc.integer({ min: -3, max: 8 }), { freq: 4 }),
           validTo: fc.option(fc.integer({ min: -3, max: 8 }), { freq: 4 }),
@@ -203,9 +207,13 @@ function heldCells(o: Occurrence): number[] {
  * 15 minute start one by one. A start is offered when every 5 minute block of the session is open
  * (a rule or an open override covers it and no closed override does), notice, horizon and range
  * hold, its claim interval misses every busy block, and its cells miss every other live
- * occurrence's cells. Then occurrence rows of this type are applied (8.1 step 7).
+ * occurrence's cells. Then occurrence rows of this type are applied (8.1 step 7). `fits`, when
+ * given, replaces the fixed-offset window test (the DST model below supplies it).
  */
-function reference(i: AvailabilityInput): { startAt: number; seatsLeft: number }[] {
+function reference(
+  i: AvailabilityInput,
+  fits?: (t: number) => boolean,
+): { startAt: number; seatsLeft: number }[] {
   const st = i.sessionType;
   const secs = (hhmm: string) => Number(hhmm.slice(0, 2)) * 3600 + Number(hhmm.slice(3)) * 60;
   const dayNum = (d: string) => Date.parse(`${d}T00:00:00Z`) / (DAY * 1000);
@@ -243,7 +251,8 @@ function reference(i: AvailabilityInput): { startAt: number; seatsLeft: number }
   const out = new Map<number, number>();
   for (let t = grid(lo); t <= hi; t += 900) {
     let ok = true;
-    for (let x = t; ok && x < t + st.minutes * 60; x += 300) ok = open(x);
+    if (fits) ok = fits(t);
+    else for (let x = t; ok && x < t + st.minutes * 60; x += 300) ok = open(x);
     if (!ok) continue;
     const claim = claimInterval(t, t + st.minutes * 60, st.bufferBeforeMin, st.bufferAfterMin);
     if (i.busy.some((b) => overlaps(claim, b))) continue;
@@ -277,6 +286,153 @@ function reference(i: AvailabilityInput): { startAt: number; seatsLeft: number }
 
 const overlaps = (a: Interval, b: Interval) =>
   a.startAt < a.endAt && b.startAt < b.endAt && a.startAt < b.endAt && b.startAt < a.endAt;
+
+// DST zones and the days around their 2027 changes: New York spring and fall, Sydney and Lord Howe
+// fall (4 April) and spring (3 October; Lord Howe moves 30 minutes).
+const DST_ZONES = ["America/New_York", "Australia/Sydney", "Australia/Lord_Howe"] as const;
+const DST_BASES = [utc(2027, 3, 13), utc(2027, 11, 6), utc(2027, 4, 3), utc(2027, 10, 2)];
+/**
+ * Night windows (start 00:00-03:00, end 02:00-08:00) cross the changes; most DST rules are these.
+ */
+const nightTimes = fc
+  .tuple(fc.integer({ min: 0, max: 36 }), fc.integer({ min: 24, max: 96 }))
+  .filter(([a, b]) => a < b)
+  .map(([a, b]) => [wall(a), wall(b)] as const);
+const dstTimes = fc.oneof(
+  { weight: 3, arbitrary: nightTimes },
+  { weight: 1, arbitrary: dayTimes },
+  { weight: 1, arbitrary: anyTimes },
+);
+const dstScenario = scenarioFor(DST_ZONES, { bases: DST_BASES, maxRangeDays: 1, times: dstTimes });
+const DST_RUNS = 600;
+
+/**
+ * Wall clock (local day number, seconds after midnight) of instant x in zone tz, read from Intl.
+ */
+const wallMemo = new Map<string, [number, number]>();
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+function wallClock(tz: string, x: number): [number, number] {
+  const key = `${tz} ${x}`;
+  let v = wallMemo.get(key);
+  if (v === undefined) {
+    let f = wallFormatters.get(tz);
+    if (f === undefined) {
+      f = new Intl.DateTimeFormat("en-US", {
+        timeZone: tz,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+      });
+      wallFormatters.set(tz, f);
+    }
+    const p: Record<string, number> = {};
+    for (const part of f.formatToParts(x * 1000)) p[part.type] = Number(part.value);
+    const day = Date.UTC(p.year as number, (p.month as number) - 1, p.day as number) / (DAY * 1000);
+    v = [day, (p.hour as number) * 3600 + (p.minute as number) * 60];
+    wallMemo.set(key, v);
+  }
+  return v;
+}
+
+/**
+ * Independent DST model of which starts fit (8.1 steps 1-4), with no offset arithmetic: it walks
+ * every 5 minute instant, reads its wall clock from Intl, and applies the documented rules.
+ * - The edge (day d, wall time w) of a window is the first instant whose wall clock is at or after
+ *   (d, w). That is the instant itself when it exists once, its first occurrence when it occurs
+ *   twice, and the instant of the change when it falls in a spring gap; 24:00 is the next day's
+ *   first instant.
+ * - An instant is open when a rule window or open override holds it and no closed override does.
+ * - A start fits when every 5 minute block of the session is open and the start's wall time is not
+ *   a second occurrence in the zone of a window (rule or open override) that holds it.
+ */
+function dstFits(i: AvailabilityInput): (t: number) => boolean {
+  const dur = i.sessionType.minutes * 60;
+  const from = Math.floor((i.rangeStart - 36 * 3600) / 300) * 300;
+  const count = Math.ceil((i.rangeEnd + dur + 36 * 3600 - from) / 300);
+  const secs = (hhmm: string) => Number(hhmm.slice(0, 2)) * 3600 + Number(hhmm.slice(3)) * 60;
+  const dayNum = (d: string) => Date.parse(`${d}T00:00:00Z`) / (DAY * 1000);
+  type ZoneWalk = { day: number[]; wall: number[]; second: boolean[]; edges: Map<string, number> };
+  const walks = new Map<string, ZoneWalk>();
+  const walkOf = (tz: string): ZoneWalk => {
+    let z = walks.get(tz);
+    if (z === undefined) {
+      const day: number[] = [];
+      const wallT: number[] = [];
+      const second: boolean[] = [];
+      const seen = new Set<number>();
+      for (let k = 0; k < count; k++) {
+        const [d, w] = wallClock(tz, from + k * 300);
+        day.push(d);
+        wallT.push(w);
+        second.push(seen.has(d * DAY + w));
+        seen.add(d * DAY + w);
+      }
+      z = { day, wall: wallT, second, edges: new Map() };
+      walks.set(tz, z);
+    }
+    return z;
+  };
+  /** Index of the first instant at or after wall clock (d, w), or count if none. */
+  const edge = (z: ZoneWalk, d: number, w: number): number => {
+    const key = `${d} ${w}`;
+    let k = z.edges.get(key);
+    if (k === undefined) {
+      k = 0;
+      while (
+        k < count &&
+        !((z.day[k] as number) > d || (z.day[k] === d && (z.wall[k] as number) >= w))
+      )
+        k++;
+      z.edges.set(key, k);
+    }
+    return k;
+  };
+  const holds = (z: ZoneWalk, d: number, s: string, e: string, k: number) =>
+    edge(z, d, secs(s)) <= k && k < edge(z, d, secs(e));
+  const org = walkOf(i.orgTz);
+  /** Zones of the source windows holding instant k, and whether a closed override holds it. */
+  const at = (k: number) => {
+    const zones: ZoneWalk[] = [];
+    for (const r of i.rules) {
+      const z = walkOf(r.tz);
+      const here = z.day[k] as number;
+      for (const d of [here - 1, here, here + 1]) {
+        if ((((d + 4) % 7) + 7) % 7 !== r.weekday) continue;
+        if (r.validFrom !== null && d < dayNum(r.validFrom)) continue;
+        if (r.validTo !== null && d > dayNum(r.validTo)) continue;
+        if (holds(z, d, r.startLocal, r.endLocal, k)) zones.push(z);
+      }
+    }
+    let closed = false;
+    for (const o of i.overrides) {
+      if (!holds(org, dayNum(o.localDate), o.startLocal, o.endLocal, k)) continue;
+      if (o.kind === "closed") closed = true;
+      else zones.push(org);
+    }
+    return { zones, closed };
+  };
+  const memo = new Map<number, ReturnType<typeof at>>();
+  const atK = (k: number) => {
+    let v = memo.get(k);
+    if (v === undefined) {
+      v = at(k);
+      memo.set(k, v);
+    }
+    return v;
+  };
+  return (t: number) => {
+    const k0 = (t - from) / 300;
+    if (k0 < 0 || k0 + dur / 300 > count) throw new Error("model span too short");
+    for (let k = k0; k < k0 + dur / 300; k++) {
+      const { zones, closed } = atK(k);
+      if (closed || zones.length === 0) return false;
+    }
+    return !atK(k0).zones.some((z) => z.second[k0]);
+  };
+}
 
 /** Step 7 rows are returned despite busy intervals (their own calendar event is one). */
 const isLiveRow = (i: AvailabilityInput, startAt: number) =>
@@ -386,6 +542,15 @@ describe(`AC-6.2 availability properties (${RUNS} cases each, seed ${SEED})`, ()
       OPTIONS,
     );
   }, 120_000);
+
+  it(`completeness across DST changes (New York, Sydney, Lord Howe; ${DST_RUNS} cases): output equals an Intl wall clock model`, async () => {
+    await fc.assert(
+      fc.property(dstScenario, (i) => {
+        expect(availability(i)).toEqual(reference(i, dstFits(i)));
+      }),
+      { numRuns: DST_RUNS, seed: SEED },
+    );
+  }, 300_000);
 
   it("the generators reach non-trivial cases (guards against a vacuous pass)", async ({
     annotate,

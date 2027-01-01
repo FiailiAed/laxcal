@@ -168,7 +168,8 @@ describe("DST window edges and grid starts (8.1 step 3)", () => {
       "2027-11-07T08:30",
       "2027-11-07T08:45",
     ]);
-    // Four real hours: a 120 minute session may start at 01:45 EDT and run across the repeated hour.
+    // Four real hours: a 120 minute session may start at 01:45 EDT and run across the repeated
+    // hour.
     expect(starts(ny("01:00", "04:00", 120, [11, 7]))).toEqual([
       "2027-11-07T05:00",
       "2027-11-07T05:15",
@@ -350,7 +351,8 @@ describe("rules, zones and overrides (8.1 steps 1-3, DM1, D26)", () => {
   });
 
   it("overrides use the org's zone even when the rule uses another zone", () => {
-    // Rule: Los Angeles 09:00-17:00 PDT = 16:00Z-24:00Z. Closed: New York 12:00-14:00 EDT = 16:00Z-18:00Z.
+    // Rule: Los Angeles 09:00-17:00 PDT = 16:00Z-24:00Z. Closed: New York 12:00-14:00 EDT =
+    // 16:00Z-18:00Z.
     const got = availability(
       input({
         ...day,
@@ -867,4 +869,34 @@ describe("dates that do not exist are refused, not rolled over (S4)", () => {
     );
     expect(got).toEqual(["2027-03-01T14:00", "2027-03-02T14:00", "2027-03-03T14:00"]);
   });
+});
+
+describe("offset memo (isolate-lifetime cache)", () => {
+  it("results stay the same after the memo passes its cap and is emptied", () => {
+    const rules = daily("01:00", "04:00", "America/New_York");
+    const spring = input({
+      rules,
+      sessionType: { minutes: 15 } as AvailabilityInput["sessionType"],
+      rangeStart: utc(2027, 3, 14, 4),
+      rangeEnd: utc(2027, 3, 15, 4),
+    });
+    const before = starts(spring);
+    // Each call reads about 406 days of offsets (about 440 memo entries); 60 calls on distinct
+    // spans pass the 20,000 entry cap at least once.
+    for (let k = 0; k < 60; k++) {
+      const start = utc(2030, 1, 1) + k * 500 * 86_400;
+      // No rules: the org zone alone fills the memo, and no starts need to be built.
+      availability(
+        input({
+          orgTz: "Europe/London",
+          now: start,
+          rangeStart: start,
+          rangeEnd: start + 400 * 86_400,
+          sessionType: { maxDaysAhead: 400 } as AvailabilityInput["sessionType"],
+        }),
+      );
+    }
+    expect(starts(spring)).toEqual(before);
+    expect(before.length).toBe(8);
+  }, 30_000);
 });

@@ -3,7 +3,9 @@
 // Shared by the availability engine (WP6) and the slot claim code (WP7), so both agree on which
 // cells an occurrence holds.
 
-/** One cell is 15 minutes. Cells are aligned to the UTC grid: a cell starts at a multiple of 900. */
+/**
+ * One cell is 15 minutes. Cells are aligned to the UTC grid: a cell starts at a multiple of 900.
+ */
 export const CELL_SECONDS = 900;
 
 /** A half-open interval [startAt, endAt) in unix seconds. Touching intervals do not overlap. */
@@ -33,7 +35,9 @@ export function cellSpan(claim: Interval): { first: number; end: number } {
   return { first, end };
 }
 
-/** The start of every cell `claim` covers, ascending. These are the `slot_claims.cell_start` rows. */
+/**
+ * The start of every cell `claim` covers, ascending. These are the `slot_claims.cell_start` rows.
+ */
 export function claimCells(claim: Interval): number[] {
   const { first, end } = cellSpan(claim);
   const cells: number[] = [];

@@ -3,11 +3,14 @@
 // runtime (workerd, via @cloudflare/vitest-plugin). C3 gives availability 10 ms of the 100 ms budget.
 // The fixture is harsher than the AC: 50 weekly rules (the D28 maximum) in two zones, overrides,
 // 20 live occurrences, buffers, and a range across the US spring forward change.
+// This file runs alone in the `perf` project (`npm run test:perf`, and a step of CI check 3), never
+// beside the other tests, so a busy neighbour cannot stretch the tail (see vitest.config.ts).
 // workerd's clock has 1 ms resolution. The gate: a batch of 200 warm single calls, each with a
-// different `now`, must have p95 and p99 under 10 ms (up to 3 batches; see the test). The maximum is reported, not gated. The first call in a
-// fresh isolate is also reported, not gated: it builds the Intl formatters (about 1 ms each, more on
-// a cold isolate), and memoizes the Intl offsets it reads, which later calls reuse. A call for
-// dates no earlier call touched (warm formatters, no memoized offsets) is reported too.
+// different `now`, must have p95 and p99 under 10 ms (up to 3 batches; see the test). The maximum
+// is reported, not gated. The first call in a fresh isolate is also reported, not gated: it builds
+// the Intl formatters (about 1 ms each, more on a cold isolate) and memoizes the Intl offsets it
+// reads, which later calls reuse. A call for dates no earlier call touched (warm formatters, no
+// memoized offsets) is reported too.
 import { expect, it } from "vitest";
 import {
   type AvailabilityInput,
@@ -111,7 +114,8 @@ it("AC-6.4: 14 days, 200 busy blocks: p95 and p99 of 200 warm calls under 10 ms 
   // Up to 3 batches of 200 warm calls. A batch passes when its p95 and p99 are under 10 ms; the
   // first passing batch ends the test. Run alone, every batch passes with p99 1-4 ms; with the
   // property tests on the other CPU, a preempted call loses a scheduler slice (about 10 ms), which
-  // is not the engine's cost, so one bad batch may be retried. Every batch is reported.
+  // is not the engine's cost, so one bad batch may be retried. Every batch is reported. The file
+  // now runs alone (project perf), so the retry is a second line of defence.
   const batches: string[] = [];
   let passed = false;
   for (let b = 0; b < 3 && !passed; b++) {

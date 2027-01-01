@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "vitest run --coverage",
+    "test:perf": "vitest run --project perf --maxWorkers=1",
     "typecheck": "tsc --noEmit",
     "lint": "biome check . && node --experimental-strip-types scripts/check-copyright.ts",
     "budget": "node --experimental-strip-types scripts/budget.ts",

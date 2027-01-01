@@ -2,7 +2,8 @@
 // Availability engine (PLAN 8.1, WP6). Pure: no database, no network, no clock. `now` is an input.
 // The only import is the shared cell helper, so the rule in AC-6.1 holds and is tested.
 //
-// Definitions this module relies on (each has a fixed test in tests/unit/node/availability.test.ts):
+// Definitions this module relies on (each has a fixed test in
+// tests/unit/node/availability.test.ts):
 //
 // Instants are unix seconds (UTC). Every interval is half-open, [startAt, endAt): intervals that
 // only touch do not overlap, and an empty interval (startAt >= endAt) holds no instant and overlaps
@@ -22,7 +23,8 @@
 //   New York fall day is 01:00 EDT to 04:00 EST: four real hours, so a session may run across the
 //   repeated hour.
 //
-// Grid starts (8.1 step 4). A candidate start is an instant that is a multiple of 900 seconds. Every
+// Grid starts (8.1 step 4). A candidate start is an instant that is a multiple of 900 seconds.
+// Every
 // zone in use today has a UTC offset that is a whole number of quarter hours (including +05:30,
 // +05:45, +12:45 and Lord Howe's 30 minute DST), so this grid is exactly the local quarter hours
 // :00 :15 :30 :45 in every zone, and it is the same grid the 15 minute claim cells use (8.2). A
@@ -116,7 +118,10 @@ export type AvailabilityInput = {
 export type Slot = { startAt: number; seatsLeft: number };
 
 const DAY = 86_400;
-/** Longest span of starts one call expands. DAYS_AHEAD allows at most 365, so this never cuts a valid request. */
+/**
+ * Longest span of starts one call expands. DAYS_AHEAD allows at most 365, so this never cuts a
+ * valid request.
+ */
 export const MAX_SPAN_DAYS = 400;
 
 /** 'HH:MM' (00:00 to 24:00) to seconds after local midnight, or null. */
@@ -152,7 +157,9 @@ function weekdayOf(day: number): number {
 }
 
 type Zone = {
-  /** UTC instant of wall time `w` (seconds after midnight) on local day `day`, per the rules above. */
+  /**
+   * UTC instant of wall time `w` (seconds after midnight) on local day `day`, per the rules above.
+   */
   toUtc(day: number, w: number): number;
   /** Local day number of instant `t`. */
   localDay(t: number): number;

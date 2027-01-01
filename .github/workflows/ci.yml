@@ -69,6 +69,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # AC-6.4 timing test, alone (no other test files, no coverage), so the p95/p99 gate measures
+      # the engine and not the parallel property tests. See vitest.config.ts, project "perf".
+      - name: AC-6.4 availability timing (perf project)
+        run: npx vitest run --project perf --maxWorkers=1 --reporter=verbose
 
   migrations:
     name: 4 migrations
