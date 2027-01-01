@@ -84,6 +84,12 @@ describe("released migrations", () => {
     expect(() => checkReleased(join(d, "migrations"), "origin/main")).toThrow(/no merge base/);
     const outside = mkdtempSync(join(tmpdir(), "laxcal-nogit-"));
     expect(checkReleased(outside, "main")).toMatchObject({ ran: false });
+    // Inside a repository, only its top-level migrations/ folder is guarded.
+    execFileSync("mkdir", ["-p", join(d, "tests/fixtures/m")]);
+    expect(checkReleased(join(d, "tests/fixtures/m"), "origin/main")).toMatchObject({
+      ran: false,
+      reason: "tests/fixtures/m is not the repository's migrations/ folder",
+    });
   });
 
   it("parses name-status output", () => {

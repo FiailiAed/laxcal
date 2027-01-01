@@ -28,9 +28,10 @@ export type ReleasedCheck =
   | { ran: false; reason: string };
 
 /**
- * Compares `dir` with the merge base of `baseRef` (default origin/main) and HEAD. Not run when
- * `dir` is not inside a git work tree (the script's own fixture folders). Inside one, a missing
- * base ref throws: the check fails closed rather than passing without a comparison.
+ * Compares `dir` with the merge base of `baseRef` (default origin/main) and HEAD. Runs only when
+ * `dir` is the migrations/ folder at the top of a git work tree; other folders (the script's own
+ * test fixtures) are skipped with a reason. When it runs, a missing base ref throws: the check
+ * fails closed rather than passing without a comparison.
  */
 export function checkReleased(dir: string, baseRef = "origin/main"): ReleasedCheck {
   let abs: string;
@@ -41,6 +42,12 @@ export function checkReleased(dir: string, baseRef = "origin/main"): ReleasedChe
     root = realpathSync(git(abs, ["rev-parse", "--show-toplevel"]).trim());
   } catch {
     return { ran: false, reason: `${dir} is not in a git work tree` };
+  }
+  // Only the repository's own migrations/ folder is applied to databases, so only it is guarded.
+  // Other folders (the script's test fixtures) may change freely.
+  const rel = relative(root, abs);
+  if (rel !== "migrations") {
+    return { ran: false, reason: `${rel || "."} is not the repository's migrations/ folder` };
   }
   let base: string;
   try {
@@ -57,7 +64,7 @@ export function checkReleased(dir: string, baseRef = "origin/main"): ReleasedChe
     "--diff-filter=MD",
     base,
     "--",
-    relative(root, abs) || ".",
+    rel,
   ]);
   return { ran: true, base, problems: releasedProblems(out) };
 }
