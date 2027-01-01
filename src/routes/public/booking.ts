@@ -29,6 +29,7 @@ import {
   bookFree,
   DAYS_SHOWN,
   loadBookable,
+  loadSlots,
   slotsAt,
   type Timing,
   utcDate,
@@ -96,11 +97,15 @@ export function bookingRoutes(deps: AppDeps) {
     fromDate: string,
     notice?: string,
     status: Status = 200,
+    /** Read the times again instead of reusing b's rows (after a lost race, review S1). */
+    fresh = false,
   ): Promise<Response> {
     const { org, st } = b;
     const now = deps.now();
     const today = localDate(now, org.tz);
-    const { slots } = await slotsAt(database(c.env), b, fromDate, now, t);
+    const { slots } = fresh
+      ? await loadSlots(database(c.env), org, st, fromDate, now, t)
+      : await slotsAt(database(c.env), b, fromDate, now, t);
     const base = `/${org.slug}/${st.slug}`;
     const next = addDays(fromDate, DAYS_SHOWN);
     const previous = addDays(fromDate, -DAYS_SHOWN);
@@ -357,7 +362,9 @@ export function bookingRoutes(deps: AppDeps) {
         switch (result.reason) {
           case "conflict":
           case "taken":
-            return timeList(c, t, found, check.from, MESSAGES.taken, 409);
+            // The rows in `found` were read before another booker won this time: read again, so
+            // the list no longer offers it. One more round trip, on this failure page only.
+            return timeList(c, t, found, check.from, MESSAGES.taken, 409, true);
           case "calendar-unavailable":
             return bookForm(c, t, found, startAt, {
               form,

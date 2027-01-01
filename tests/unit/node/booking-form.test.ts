@@ -109,6 +109,13 @@ describe("WP7 security review L4", () => {
       "Pat\u200F",
       "Pat\u202A",
       "Pa\u2060t",
+      // Review L1: refused by category, not by a list of known characters.
+      "Pat\u061C", // Arabic letter mark
+      "Pat\u{E0041}", // tag character
+      "Pa\u2062t", // invisible operator
+      "Pa\u206At", // deprecated format character
+      "Pa\uFFF9t", // interlinear annotation
+      "Pa\u180Et", // Mongolian vowel separator
     ]) {
       expect(checkBooker({ ...good, name: bad }), JSON.stringify(bad)).toEqual({
         ok: false,
@@ -122,7 +129,8 @@ describe("WP7 security review L4", () => {
     // Tabs and new lines are whitespace: collapsed to one space, not refused.
     const spaced = checkBooker({ ...good, name: "Pat\t\nParent" });
     expect(spaced.ok && spaced.value.name).toBe("Pat Parent");
-    // U+FEFF is whitespace to JavaScript: stripped or collapsed, never stored.
+    // U+FEFF is whitespace to JavaScript: at the ends trim() removes it, inside it is collapsed to a
+    // space by clean(), so it is never stored or checked against HIDDEN.
     const bom = checkBooker({ ...good, name: "\uFEFFPat\uFEFF" });
     expect(bom.ok && bom.value.name).toBe("Pat");
   });

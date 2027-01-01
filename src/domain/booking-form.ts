@@ -40,13 +40,15 @@ function clean(s: string): string {
 }
 
 /**
- * Characters that can disguise a name in an email or the trainer's list (WP7 security review L4):
- * controls (Cc), bidi marks and overrides (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069),
- * and the zero-width space, word joiner and byte-order mark (U+200B, U+2060, U+FEFF).
- * Zero-width non-joiner and joiner (U+200C, U+200D) are allowed: Persian and Indic names are typed
- * with them ("علی‌رضا"), and so are emoji sequences. Whitespace is already collapsed by clean().
+ * Characters that can disguise a name in an email or the trainer's list (WP7 security review L4
+ * and L1): every control (Cc) and every format character (Cf), which covers bidi marks and
+ * overrides, zero-width spaces, word joiners, invisible operators, tag characters, the Arabic
+ * letter mark and the rest, whatever Unicode adds later. The two exceptions are the zero-width
+ * non-joiner and joiner (U+200C, U+200D): Persian and Indic names are typed with them
+ * ("علی‌رضا"), and so are emoji sequences. The soft hyphen (U+00AD, also Cf) is removed by
+ * clean() before this check, and whitespace (U+FEFF included) is collapsed and trimmed there.
  */
-const HIDDEN = /[\p{Cc}\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/u;
+const HIDDEN = /\p{Cc}|(?![\u200C\u200D])\p{Cf}/u;
 
 /** In an email address no format character (Cf) at all is legitimate, ZWNJ and ZWJ included. */
 const EMAIL_HIDDEN = /[\p{Cc}\p{Cf}]/u;

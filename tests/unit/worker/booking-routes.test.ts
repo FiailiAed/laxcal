@@ -707,6 +707,109 @@ describe("PLAN 8.2 step 2: the trainer's calendar", () => {
   });
 });
 
+describe("review S1: after a lost race the time list is read again", () => {
+  const RACE = bookingOrg("wp7lost", [{ slug: "lesson", minutes: 60 }]);
+  const at = TUESDAY_9AM + 2 * DAY;
+
+  beforeAll(async () => {
+    await seed(rawSql, RACE.fixture);
+    // A calendar connection makes the claim call the (fake) calendar after reading the times.
+    await seed(rawSql, {
+      name: "lost race calendar",
+      rows: {
+        calendar_connections: [
+          {
+            id: fid("wp7lost:conn"),
+            user_id: RACE.trainerId,
+            refresh_token_enc: "test", // gitleaks:allow (not a ciphertext)
+            key_version: 1,
+            status: "ok",
+            last_sync_at: NOW,
+            created_at: NOW,
+          },
+        ],
+      },
+    });
+  });
+
+  it("the start the winner took is no longer listed", async () => {
+    const occ = fid("wp7lost:winner-occ");
+    // Between this request's read of the times and its claim, another booker wins the start.
+    const winnerBooks: CalendarProvider = {
+      freeBusy: async () => {
+        await seed(rawSql, {
+          name: "winner",
+          rows: {
+            occurrences: [
+              {
+                id: occ,
+                session_type_id: RACE.typeIds.lesson ?? "",
+                trainer_id: RACE.trainerId,
+                start_at: at,
+                end_at: at + 3600,
+                capacity: 1,
+                created_at: NOW,
+              },
+            ],
+            slot_claims: [0, 1, 2, 3].map((k) => ({
+              trainer_id: RACE.trainerId,
+              cell_start: at + k * 900,
+              occurrence_id: occ,
+              created_at: NOW,
+            })),
+            bookings: [
+              {
+                id: fid("wp7lost:winner"),
+                occurrence_id: occ,
+                org_id: RACE.orgId,
+                status: "confirmed",
+                booker_name: "Winner",
+                booker_email: "winner@example.com",
+                manage_token_hash: fid("wp7lost:winner").padEnd(64, "0"),
+                price_cents_snapshot: 0,
+                currency: "usd",
+                policy_snapshot_json: "{}",
+                created_at: NOW,
+                confirmed_at: NOW,
+              },
+            ],
+          },
+        });
+        return [];
+      },
+    };
+    const a = appWith({ calendar: winnerBooks });
+    const path = `/${RACE.slug}/lesson/book`;
+    const page = await (await a.request(`${path}?start=${at}`, {}, env)).text();
+    const token = /name="_token" value="([^"]+)"/.exec(page)?.[1] ?? "";
+    const res = await a.request(
+      path,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "CF-Connecting-IP": nextIp(),
+        },
+        body: new URLSearchParams({
+          start: String(at),
+          _token: token,
+          name: "Loser",
+          email: "loser@example.com",
+          phone: "",
+          athlete: "Sam",
+          website: "",
+        }),
+      },
+      env,
+    );
+    expect(res.status).toBe(409);
+    const html = await res.text();
+    expect(html).toContain("Someone booked that time just before you.");
+    expect(html).toContain('class="time"'); // the rest of the list is there
+    expect(html).not.toContain(`start=${at}"`);
+  });
+});
+
 describe("8.3 effects run through injected handlers", () => {
   it("a failing handler does not undo the confirmed booking; its effect stays unrun", async () => {
     const failing = {
