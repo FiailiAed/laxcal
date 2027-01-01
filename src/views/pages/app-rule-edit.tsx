@@ -18,7 +18,7 @@ export function appRuleEditPage(
         <RuleFields form={v.form} />
       </PostForm>
       <h2>End</h2>
-      <p>Ending stops these hours from today. The record is kept.</p>
+      <p>Ending stops these hours from today. Hours that have not started yet are deleted.</p>
       <PostForm action={`/app/hours/rules/${v.id}/end`} csrf={v.csrf} submit="End these hours" />
     </>,
   );

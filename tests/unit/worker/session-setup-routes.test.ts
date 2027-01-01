@@ -490,12 +490,61 @@ describe("AC-5.1: weekly hours", () => {
     expect(await ruleRow(id)).toMatchObject({ valid_to: "2030-01-05" });
   });
 
-  it("ending a rule that has not started pulls its first day back too", async () => {
+  // Yesterday in New York is 2030-01-05.
+  it.each(["2030-01-06", "2030-06-01"])(
+    "ending a rule that starts %s, so never started, deletes it",
+    async (valid_from) => {
+      const a = await actor();
+      await post(a, "/app/hours/rules", { ...RULE, valid_from });
+      const id = await idOf("availability_rules", "trainer_id", a.userId);
+      await expect303(post(a, `/app/hours/rules/${id}/end`), "/app/hours");
+      expect(await ruleRow(id)).toBeNull();
+    },
+  );
+
+  it("ending a rule that has started keeps it, dated yesterday", async () => {
     const a = await actor();
-    await post(a, "/app/hours/rules", { ...RULE, valid_from: "2030-06-01" });
+    await post(a, "/app/hours/rules", { ...RULE, valid_from: "2030-01-05" });
     const id = await idOf("availability_rules", "trainer_id", a.userId);
     await expect303(post(a, `/app/hours/rules/${id}/end`), "/app/hours");
     expect(await ruleRow(id)).toMatchObject({ valid_from: "2030-01-05", valid_to: "2030-01-05" });
+  });
+
+  it("stops at 50 running rules; ending one makes room, and an ended one cannot return", async () => {
+    const a = await actor();
+    await seed(rawSql, {
+      name: "rules",
+      rows: {
+        availability_rules: Array.from({ length: 50 }, (_, i) => ({
+          id: fid(`${a.userId}:r:${i}`),
+          trainer_id: a.userId,
+          weekday: i % 7,
+          start_local: "08:00",
+          end_local: "09:00",
+          tz: "America/New_York",
+          created_at: 1,
+        })),
+      },
+    });
+    const count = () =>
+      one("SELECT COUNT(*) AS n FROM availability_rules WHERE trainer_id = ?", a.userId);
+    const message = "You can have up to 50 weekly hours. End one first.";
+    expect(await body(post(a, "/app/hours/rules", RULE), 400)).toContain(message);
+    expect(await count()).toEqual({ n: 50 });
+    // Editing a running rule still works at the cap.
+    const ended = fid(`${a.userId}:r:0`);
+    await expect303(post(a, `/app/hours/rules/${ended}`, RULE), "/app/hours");
+
+    await expect303(post(a, `/app/hours/rules/${ended}/end`), "/app/hours");
+    await expect303(post(a, "/app/hours/rules", RULE), "/app/hours");
+    expect(await count()).toEqual({ n: 51 });
+    // All 50 running rules are on the three pages; the ended one is not.
+    let pages = "";
+    for (const p of [1, 2, 3]) pages += await body(get(a, `/app/hours?page=${p}`), 200);
+    expect(pages.match(/href="\/app\/hours\/rules\//g)).toHaveLength(50);
+    expect(pages).not.toContain(ended);
+    expect(await body(post(a, `/app/hours/rules/${ended}`, RULE), 400)).toContain(message);
+    expect(await ruleRow(ended)).toMatchObject({ valid_to: "2030-01-05" });
   });
 
   it("validates with 400 and echoes the values", async () => {

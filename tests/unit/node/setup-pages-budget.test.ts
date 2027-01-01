@@ -59,8 +59,9 @@ it("/app/sessions: 20 session types, 20 listed of 50 locations, both forms' long
   );
 });
 
-it("/app/hours: 20 rules and 20 date changes", async () => {
+it("/app/hours: a full page of the capped rules and date changes, with a rejected form", async () => {
   const { appHoursPage } = await import("../../../src/views/pages/app-hours.tsx");
+  const { clipValues } = await import("../../../src/domain/session-setup.ts");
   judge(
     "app-hours",
     appHoursPage(NONCE, {
@@ -85,6 +86,11 @@ it("/app/hours: 20 rules and 20 date changes", async () => {
       })),
       overridePages: pages,
       tz: "America/Argentina/ComodRivadavia",
+      ruleForm: {
+        values: clipValues({ weekday: "1", start: noise(5000), end: noise(5000), tz: noise(5000) }),
+        errors: {},
+        message: "You can have up to 50 weekly hours. End one first.",
+      },
     }),
   );
 });

@@ -13,6 +13,8 @@ export const NOTICE_HOURS = { min: 0, max: 720 } as const;
 export const DAYS_AHEAD = { min: 1, max: 365 } as const;
 /** Locations per organization, so the location list on a form stays within the page budget (C1). */
 export const MAX_LOCATIONS = 50;
+/** Weekly rules per trainer that have not ended, so GET /app/hours reads a bounded set (C3). */
+export const MAX_RULES = 50;
 
 /** AC-5.2: shown wherever a paid session type cannot be active. */
 export const PAID_REASON =

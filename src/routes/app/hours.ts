@@ -22,6 +22,7 @@ import {
   checkRule,
   type Input,
   localDate,
+  MAX_RULES,
   type OverrideValues,
   type RuleValues,
   zoneLabel,
@@ -36,6 +37,8 @@ import { type Ctx, html, pageParam, post, session, timedDb, trainerOrg } from ".
 
 const RULE_NAMES = ["weekday", "start", "end", "tz", "valid_from", "valid_to"] as const;
 const OVERRIDE_NAMES = ["date", "start", "end", "kind"] as const;
+
+const TOO_MANY = `You can have up to ${MAX_RULES} weekly hours. End one first.`;
 
 const ruleRow = (id: string, v: RuleValues): Rule => ({
   id,
@@ -188,9 +191,12 @@ export function hourRoutes(deps: AppDeps) {
         return listPage(c, p.org, deps.now(), { ruleForm });
       }
       const row = { ...ruleRow(newId(), checked.value), createdAt: deps.now() };
-      // False only if the membership vanished since `post` looked it up.
-      if (!(await timedDb(c, createRule(p.org.id, session(c).userId, row, database(c.env))))) {
-        return c.notFound();
+      const today = localDate(deps.now(), p.org.tz);
+      const userId = session(c).userId;
+      // `post` has just checked the membership, so false means the cap.
+      if (!(await timedDb(c, createRule(p.org.id, userId, row, database(c.env), today)))) {
+        const ruleForm = { values: p.values, errors: {}, message: TOO_MANY };
+        return listPage(c, p.org, deps.now(), { ruleForm });
       }
       return c.redirect("/app/hours", 303);
     })
@@ -208,11 +214,14 @@ export function hourRoutes(deps: AppDeps) {
       if (!checked.ok) {
         return ruleEditPage(c, p.org, id, { values: p.values, errors: checked.errors });
       }
-      const saved = await timedDb(
-        c,
-        updateRule(p.org.id, session(c).userId, ruleRow(id, checked.value), database(c.env)),
-      );
-      return saved ? c.redirect("/app/hours", 303) : c.notFound();
+      const today = localDate(deps.now(), p.org.tz);
+      const row = ruleRow(id, checked.value);
+      const userId = session(c).userId;
+      if (await timedDb(c, updateRule(p.org.id, userId, row, database(c.env), today))) {
+        return c.redirect("/app/hours", 303);
+      }
+      // Not theirs (ruleEditPage answers 404), or an ended rule that the cap keeps ended.
+      return ruleEditPage(c, p.org, id, { values: p.values, errors: {}, message: TOO_MANY });
     })
 
     .post("/app/hours/rules/:id/end", async (c) => {

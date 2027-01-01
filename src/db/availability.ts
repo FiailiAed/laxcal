@@ -5,6 +5,7 @@
 // These tables belong to a trainer, not an organization: a trainer's hours and calendars are the
 // same in every organization they work for, and so is their busy time. Every function still takes
 // orgId first (SEC4) and returns nothing unless the trainer is a member of that organization.
+import { MAX_RULES } from "../domain/session-setup.ts";
 import type { Db } from "../platform/sql.ts";
 import { unwrap } from "./handle.ts";
 
@@ -70,14 +71,16 @@ const queries = {
   insertRule: `INSERT INTO availability_rules (id, trainer_id, weekday, start_local, end_local, tz,
     valid_from, valid_to, created_at)
     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS
-      (SELECT 1 FROM memberships m WHERE m.org_id = ?10 AND m.user_id = ?2)`,
+      (SELECT 1 FROM memberships m WHERE m.org_id = ?10 AND m.user_id = ?2)
+      AND (SELECT COUNT(*) FROM availability_rules c WHERE c.trainer_id = ?2
+        AND (c.valid_to IS NULL OR c.valid_to >= ?11)) < ?12`,
   insertOverride: `INSERT INTO availability_overrides (id, trainer_id, local_date, start_local,
     end_local, kind, created_at)
     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS
       (SELECT 1 FROM memberships m WHERE m.org_id = ?8 AND m.user_id = ?2)`,
   currentRules: `SELECT ${RULE_COLUMNS} FROM availability_rules r
     WHERE ${MEMBER} AND r.trainer_id = ? AND (r.valid_to IS NULL OR r.valid_to >= ?)
-    ORDER BY r.weekday, r.start_local, r.id`,
+    ORDER BY r.valid_to IS NULL DESC, r.valid_to DESC, r.weekday, r.start_local, r.id LIMIT ?`,
   upcomingOverrides: `SELECT ${OVERRIDE_COLUMNS} FROM availability_overrides o
     WHERE ${MEMBER} AND o.trainer_id = ? AND o.local_date >= ?
     ORDER BY o.local_date, o.start_local, o.id LIMIT ? OFFSET ?`,
@@ -85,14 +88,18 @@ const queries = {
     WHERE r.id = ?3 AND r.trainer_id = ?2 AND ${OWNS}`,
   override: `SELECT ${OVERRIDE_COLUMNS} FROM availability_overrides o
     WHERE o.id = ?3 AND o.trainer_id = ?2 AND ${OWNS}`,
+  // The count stops an ended rule from being brought back past the cap.
   updateRule: `UPDATE availability_rules SET weekday = ?4, start_local = ?5, end_local = ?6,
     tz = ?7, valid_from = ?8, valid_to = ?9
-    WHERE id = ?3 AND trainer_id = ?2 AND ${OWNS}`,
-  // ?4 is the new last day. A rule that had not started is pulled back to it as well, because the
-  // table requires valid_from <= valid_to; an earlier last day is kept.
+    WHERE id = ?3 AND trainer_id = ?2 AND ${OWNS}
+      AND (?9 < ?10 OR (SELECT COUNT(*) FROM availability_rules c WHERE c.trainer_id = ?2
+        AND c.id <> ?3 AND (c.valid_to IS NULL OR c.valid_to >= ?10)) < ?11)`,
+  // ?4 is yesterday in the rule's zone. A rule whose first day is later never started: there is no
+  // history to keep, so it is deleted. Any other gets ?4 as its last day (an earlier one is kept).
+  deleteUnstartedRule: `DELETE FROM availability_rules
+    WHERE id = ?3 AND trainer_id = ?2 AND valid_from > ?4 AND ${OWNS}`,
   endRule: `UPDATE availability_rules SET
-    valid_to = CASE WHEN valid_to < ?4 THEN valid_to ELSE ?4 END,
-    valid_from = CASE WHEN valid_from > ?4 THEN ?4 ELSE valid_from END
+    valid_to = CASE WHEN valid_to < ?4 THEN valid_to ELSE ?4 END
     WHERE id = ?3 AND trainer_id = ?2 AND ${OWNS}`,
   updateOverride: `UPDATE availability_overrides SET local_date = ?4, start_local = ?5,
     end_local = ?6, kind = ?7 WHERE id = ?3 AND trainer_id = ?2 AND ${OWNS}`,
@@ -101,8 +108,9 @@ const queries = {
 } as const;
 
 /**
- * GET /app/hours in one round trip (C3): rules whose last day is `minRuleDate` or later (or open),
- * and one slice of the overrides from `fromDate` on.
+ * GET /app/hours in one round trip (C3): up to MAX_RULES rules whose last day is `minRuleDate` or
+ * later (or open), in weekday then start order, and one slice of the overrides from `fromDate` on.
+ * The latest-ending rules are read first, so the limit never drops a running rule for an ended one.
  */
 export async function getHoursPage(
   orgId: string,
@@ -114,13 +122,18 @@ export async function getHoursPage(
 ): Promise<{ rules: Rule[]; overrides: Override[] }> {
   const sql = unwrap(db);
   const [rules, overrides] = await sql.batch([
-    sql.prepare(queries.currentRules).bind(orgId, trainerId, trainerId, minRuleDate),
+    sql.prepare(queries.currentRules).bind(orgId, trainerId, trainerId, minRuleDate, MAX_RULES),
     sql
       .prepare(queries.upcomingOverrides)
       .bind(orgId, trainerId, trainerId, fromDate, page.limit, page.offset),
   ]);
   return {
-    rules: (rules?.results ?? []) as Rule[],
+    rules: ((rules?.results ?? []) as Rule[]).sort(
+      (a, b) =>
+        a.weekday - b.weekday ||
+        a.startLocal.localeCompare(b.startLocal) ||
+        a.id.localeCompare(b.id),
+    ),
     overrides: (overrides?.results ?? []) as Override[],
   };
 }
@@ -143,21 +156,41 @@ export function getOverride(
   return unwrap(db).prepare(queries.override).bind(orgId, trainerId, id).first<Override>();
 }
 
-/** Returns false and writes nothing when the rule is not this member's. */
+/**
+ * Returns false and writes nothing when the rule is not this member's, or when saving it as a
+ * running rule would give the trainer more than `max` (counting those ending `today` or later).
+ */
 export async function updateRule(
   orgId: string,
   trainerId: string,
   r: Rule,
   db: Db,
+  today = "",
+  max: number = MAX_RULES,
 ): Promise<boolean> {
   const res = await unwrap(db)
     .prepare(queries.updateRule)
-    .bind(orgId, trainerId, r.id, r.weekday, r.startLocal, r.endLocal, r.tz, r.validFrom, r.validTo)
+    .bind(
+      orgId,
+      trainerId,
+      r.id,
+      r.weekday,
+      r.startLocal,
+      r.endLocal,
+      r.tz,
+      r.validFrom,
+      r.validTo,
+      today,
+      max,
+    )
     .run();
   return res.meta.changes === 1;
 }
 
-/** Deactivates a rule: `lastDay` becomes its last day, and the row is kept. */
+/**
+ * Deactivates a rule. One that has started gets `lastDay` as its last day and is kept; one whose
+ * first day is after `lastDay` is deleted.
+ */
 export async function endRule(
   orgId: string,
   trainerId: string,
@@ -165,8 +198,12 @@ export async function endRule(
   lastDay: string,
   db: Db,
 ): Promise<boolean> {
-  const res = await unwrap(db).prepare(queries.endRule).bind(orgId, trainerId, id, lastDay).run();
-  return res.meta.changes === 1;
+  const sql = unwrap(db);
+  const results = await sql.batch([
+    sql.prepare(queries.deleteUnstartedRule).bind(orgId, trainerId, id, lastDay),
+    sql.prepare(queries.endRule).bind(orgId, trainerId, id, lastDay),
+  ]);
+  return results.some((r) => r.meta.changes > 0);
 }
 
 export async function updateOverride(
@@ -251,12 +288,17 @@ export async function listOwnBusyBlocks(
   ).results;
 }
 
-/** Returns false and writes nothing when the trainer is not a member of the organization. */
+/**
+ * Returns false and writes nothing when the trainer is not a member of the organization, or already
+ * has `max` rules ending `today` or later (by default, `max` rules at all).
+ */
 export async function createRule(
   orgId: string,
   trainerId: string,
   rule: Rule & { createdAt: number },
   db: Db,
+  today = "",
+  max: number = MAX_RULES,
 ): Promise<boolean> {
   const res = await unwrap(db)
     .prepare(queries.insertRule)
@@ -271,6 +313,8 @@ export async function createRule(
       rule.validTo,
       rule.createdAt,
       orgId,
+      today,
+      max,
     )
     .run();
   return res.meta.changes === 1;
