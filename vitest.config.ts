@@ -2,6 +2,18 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
+// WP6 (Colin, "Yes, isolate it"): the AC-6.4 timing test runs alone in its own project, `perf`, so
+// the CPU-heavy property tests cannot stretch its tail. The project exists only when the command
+// names it (`--project perf` or `--project=perf`, as `npm run test:perf` and CI check 3 do), so
+// `npm test` and a plain `vitest run` never run it in parallel with everything else. Naming it is
+// never a silent skip: without the project, `--project perf` fails with "No projects matched".
+// tests/unit/node/perf-project.test.ts checks that CI and package.json still run it.
+const PERF_FILE = "tests/unit/worker/availability-perf.test.ts";
+const argv = process.argv;
+const wantsPerf = argv.some(
+  (a, i) => a === "--project=perf" || (a === "--project" && argv[i + 1] === "perf"),
+);
+
 export default defineConfig(async () => {
   // WP3: the Workers tests run against a local D1 with migrations/ applied. The migrations are read
   // here in Node and handed to the test runtime as a test-only binding, then applied by the setup
@@ -30,9 +42,23 @@ export default defineConfig(async () => {
           test: {
             name: "workers",
             include: ["tests/unit/worker/**/*.test.ts"],
+            exclude: [PERF_FILE],
             setupFiles: ["tests/unit/worker/apply-migrations.ts"],
           },
         },
+        ...(wantsPerf
+          ? [
+              {
+                plugins: [
+                  cloudflareTest({
+                    wrangler: { configPath: "./wrangler.jsonc" },
+                    miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+                  }),
+                ],
+                test: { name: "perf", include: [PERF_FILE] },
+              },
+            ]
+          : []),
         {
           test: {
             name: "node",
