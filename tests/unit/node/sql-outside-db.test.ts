@@ -67,11 +67,37 @@ function sqlLiterals(src: string): string[] {
   return stringLiterals(src).filter((s) => SQL_SHAPES.some((re) => re.test(s)));
 }
 
-// Code outside src/db must not run SQL itself: no `.prepare(` or `.batch(` call on a database
-// handle, and no use of a db module's test-only `__test__` export (it holds the raw SQL text).
-// src/platform/database.ts only hands the binding over; it calls neither.
+// Code outside src/db must not run SQL itself: no `.prepare(`, `.batch(`, `.exec(` or `.dump(`
+// call, and no use of a db module's test-only `__test__` export (it holds the raw SQL text).
+// `.exec(` right after a regex literal (`/x/i.exec(s)`) is RegExp.exec, not D1, and is allowed; a
+// named RegExp's `.exec(` is flagged anyway (fails closed: use `.match` or `.test`).
+// src/platform/database.ts only hands the binding over; it calls none of them.
 // The opaque `Db` handle is unwrapped only by src/db/handle.ts, so no other file may import it.
-const DB_CALLS: RegExp[] = [/\.\s*prepare\s*\(/, /\.\s*batch\s*\(/, /\b__test__\b/, /\bunwrap\b/];
+const DB_CALLS: RegExp[] = [
+  /\.\s*prepare\s*\(/,
+  /\.\s*batch\s*\(/,
+  /(?<!\/[dgimsuvy]*)\.\s*exec\s*\(/,
+  /\.\s*dump\s*\(/,
+  /\b__test__\b/,
+  /\bunwrap\b/,
+];
+
+// WP4 security review (INFO): the method scan above misses `const { prepare } = c.env.DB` and
+// `c.env.DB["prepare"]`. So the raw binding itself is off limits: outside the two files that
+// name it, no code may use a `DB` identifier, and no string literal may be "DB" (`c.env["DB"]`)
+// or a D1 method name (`db["prepare"]`).
+const DB_BINDING_FILES = [
+  join("src", "platform", "database.ts"),
+  join("src", "platform", "env.ts"),
+];
+const D1_NAMES = new Set(["DB", "prepare", "batch", "exec", "dump", "withSession"]);
+
+function bindingUses(src: string): string[] {
+  const { code, literals } = split(src);
+  const found = [...code.matchAll(/\bDB\b/g)].map(() => "DB identifier");
+  for (const l of literals) if (D1_NAMES.has(l)) found.push(`"${l}" literal`);
+  return found;
+}
 
 /** Import specifiers that reach src/db/handle.ts. Read from the raw source (they are literals). */
 function handleImports(src: string): string[] {
@@ -104,6 +130,35 @@ describe("AC-3.2: no SQL string outside src/db/", () => {
     expect(dbCalls(readFileSync(f, "utf8"))).toEqual([]);
   });
 
+  it.each(files.filter((f) => !DB_BINDING_FILES.includes(f)))(
+    "%s does not touch the raw DB binding",
+    (f) => {
+      expect(bindingUses(readFileSync(f, "utf8"))).toEqual([]);
+    },
+  );
+
+  it("the binding files exist, so the exemption is not stale", () => {
+    for (const f of DB_BINDING_FILES) expect(files).toContain(f);
+  });
+
+  it("the binding detector bites on destructuring, bracket access and aliases", () => {
+    expect(bindingUses("const { prepare } = c.env.DB;")).toEqual(["DB identifier"]);
+    expect(bindingUses('await c.env.DB["prepare"](sql).all();')).toEqual([
+      "DB identifier",
+      '"prepare" literal',
+    ]);
+    expect(bindingUses('const d = c.env["DB"];')).toEqual(['"DB" literal']);
+    expect(bindingUses("const { DB: d } = c.env;")).toEqual(["DB identifier"]);
+    expect(bindingUses("const { DB } = env; await DB.exec(sql);")).toHaveLength(2);
+    expect(bindingUses("const d = db[`batch`];")).toEqual(['"batch" literal']);
+    expect(bindingUses("await c.env.DB.dump();")).toEqual(["DB identifier"]);
+    // Not flagged: comments, words containing DB, and other text.
+    expect(bindingUses("// c.env.DB in a comment\n/* DB */ const s = 'the DB is down';")).toEqual(
+      [],
+    );
+    expect(bindingUses("const DBX = 1; const myDB = 2; const d_DB = 3;")).toEqual([]);
+  });
+
   it.each(files)("%s does not import src/db/handle.ts", (f) => {
     expect(handleImports(readFileSync(f, "utf8"))).toEqual([]);
   });
@@ -123,6 +178,15 @@ describe("AC-3.2: no SQL string outside src/db/", () => {
     expect(dbCalls("db.prepare(bookings.__test__.queries.page)")).toHaveLength(2);
     expect(dbCalls("// db.prepare(x) in a comment\nconst s = 'call .prepare( later';")).toEqual([]);
     expect(dbCalls("const prepared = prepareForm(input);")).toEqual([]);
+  });
+
+  it("the call detector bites on exec and dump, but not on a regex literal's exec", () => {
+    expect(dbCalls("await db.exec(sql);")).toHaveLength(1);
+    expect(dbCalls("await env.DB\n  .exec(sql);")).toHaveLength(1);
+    expect(dbCalls("const bytes = await db.dump();")).toHaveLength(1);
+    expect(dbCalls("const re = X; re.exec(s);")).toHaveLength(1);
+    expect(dbCalls("const m = /max-age=(\\d+)/i.exec(h);")).toEqual([]);
+    expect(dbCalls("const m = /a/.exec(h);")).toEqual([]);
   });
 
   // Prose shaped like "select ... from" is flagged on purpose: the check fails closed.

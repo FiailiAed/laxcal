@@ -36,6 +36,8 @@ All are required. They run in this order (`.github/workflows/ci.yml`).
 
 Pull requests from forks run checks 1 to 5 only.
 
+Previews run on a separate `laxcal-preview` Worker and database with a dummy Google secret, so preview sign-in never completes and pull request code never touches staging's data or secrets.
+
 ## NOT RUN means red
 
 Checks 4, 6, 7 and 8 and the preview deploy need Cloudflare secrets. If the secrets are missing, the job prints `NOT RUN: needs Cloudflare secrets` and fails. A check that did not run never counts as passed.

@@ -76,6 +76,23 @@ describe("checkName", () => {
     expect(checkName("x".repeat(80)).ok).toBe(true);
     expect(checkName("a\u0000b")).toEqual({ ok: false, error: "Remove the special characters." });
   });
+  it.each([
+    ["right-to-left override", "Club\u202Egnp.exe"],
+    ["left-to-right embedding", "\u202AClub"],
+    ["right-to-left isolate", "Club\u2067x"],
+    ["zero-width space", "Cl\u200Bub"],
+    ["zero-width joiner", "Cl\u200Dub"],
+    ["soft hyphen", "Cl\u00ADub"],
+  ])("rejects a Unicode format character (%s)", (_label, name) => {
+    expect(checkName(name)).toEqual({ ok: false, error: "Remove the special characters." });
+  });
+  it("a byte order mark counts as white space in JavaScript, so it is trimmed or collapsed", () => {
+    expect(checkName("\uFEFFClub")).toEqual({ ok: true, value: "Club" });
+    expect(checkName("Cl\uFEFFub")).toEqual({ ok: true, value: "Cl ub" });
+  });
+  it("accepts ordinary non-ASCII letters and punctuation", () => {
+    expect(checkName("Équipe Müller – 1822")).toEqual({ ok: true, value: "Équipe Müller – 1822" });
+  });
 });
 
 describe("checkTimeZone", () => {

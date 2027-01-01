@@ -50,8 +50,12 @@ export function checkName(input: string): Checked<string> {
   const name = input.trim().replace(/\s+/g, " ");
   if (name === "") return { ok: false, error: "Enter the organization name." };
   if (name.length > NAME_MAX) return { ok: false, error: `Use at most ${NAME_MAX} characters.` };
+  // Control characters, and Unicode format characters (\p{Cf}: bidi overrides such as U+202E,
+  // zero-width characters such as U+200B and U+200D; U+FEFF is white space to JavaScript and is
+  // already trimmed or collapsed above), which can make a name display as
+  // something other than what it is (WP4 security review).
   // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
-  if (/[\u0000-\u001f\u007f]/.test(name)) {
+  if (/[\u0000-\u001f\u007f]|\p{Cf}/u.test(name)) {
     return { ok: false, error: "Remove the special characters." };
   }
   return { ok: true, value: name };

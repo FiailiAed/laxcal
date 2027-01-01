@@ -28,7 +28,11 @@
   "env": {
     "staging": {
       "name": "laxcal-staging",
-      "preview_urls": true,
+      // WP4 security review (2026-12-31, MEDIUM): preview versions inherit the Worker's secrets and
+      // D1 binding, so PR code served as a staging version could read GOOGLE_CLIENT_SECRET or write
+      // staging's auth_sessions. Staging therefore serves no preview URLs; PR previews run on the
+      // separate laxcal-preview Worker below, with its own database and a dummy Google secret.
+      "preview_urls": false,
       // D22: until laxcal.co is registered (H0.1), staging runs on its workers.dev address.
       // Once H0.1 is done, restore: "routes": [{ "pattern": "staging.laxcal.co", "custom_domain": true }]
       "workers_dev": true,
@@ -41,6 +45,27 @@
           "binding": "DB",
           "database_name": "laxcal-staging",
           "database_id": "627240fa-96a7-4ce0-bad6-407528a17e5c",
+          "migrations_dir": "migrations"
+        }
+      ]
+    },
+    // PR previews (CI preview job). Its own Worker and D1, so PR code never touches staging data
+    // or secrets. GOOGLE_CLIENT_SECRET on this Worker is a dummy: /auth/google/start still answers
+    // 303, but the token exchange always fails. GOOGLE_REDIRECT_URI is the staging callback because
+    // it is the only URI registered on the Google client, so preview sign-in never completes.
+    "preview": {
+      "name": "laxcal-preview",
+      "workers_dev": true,
+      "preview_urls": true,
+      "vars": {
+        "GOOGLE_CLIENT_ID": "267055138641-ifqvusormiu2qg4rgi48s4u9ks6h34e3.apps.googleusercontent.com",
+        "GOOGLE_REDIRECT_URI": "https://laxcal-staging.1822-lacrosse.workers.dev/auth/google/callback"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "laxcal-preview",
+          "database_id": "de0e624c-92c6-4ed7-aac1-04c6b6756600",
           "migrations_dir": "migrations"
         }
       ]
