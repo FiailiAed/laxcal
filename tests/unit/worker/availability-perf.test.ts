@@ -3,10 +3,11 @@
 // runtime (workerd, via @cloudflare/vitest-plugin). C3 gives availability 10 ms of the 100 ms budget.
 // The fixture is harsher than the AC: 50 weekly rules (the D28 maximum) in two zones, overrides,
 // 20 live occurrences, buffers, and a range across the US spring forward change.
-// workerd's clock has 1 ms resolution, so each run is timed on its own (median and worst) and a batch
-// is timed together (mean). The gate is the median and the mean. The worst single run is reported
-// in the annotation but not gated: on a shared CI runner one run can be stretched by a GC pause or
-// the scheduler, which is not the engine's cost.
+// workerd's clock has 1 ms resolution. The gate: 200 warm single calls, each with a different
+// `now`, must have p95 and p99 under 10 ms. The maximum is reported, not gated. The first call in a
+// fresh isolate is also reported, not gated: it builds the Intl formatters (about 1 ms each, more on
+// a cold isolate), and memoizes the Intl offsets it reads, which later calls reuse. A call for
+// dates no earlier call touched (warm formatters, no memoized offsets) is reported too.
 import { expect, it } from "vitest";
 import {
   type AvailabilityInput,
@@ -92,35 +93,47 @@ function fixture(): AvailabilityInput {
   };
 }
 
-it("AC-6.4: 14 days, 200 busy blocks, computes in under 10 ms in workerd", ({ annotate }) => {
+const pct = (sorted: number[], p: number) =>
+  sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)] as number;
+
+it("AC-6.4: 14 days, 200 busy blocks: p95 and p99 of 200 warm calls under 10 ms in workerd", async ({
+  annotate,
+}) => {
   const input = fixture();
+  // First call in this isolate: this file's module instance has built no formatter yet.
+  const f0 = performance.now();
   const first = availability(input);
+  const firstCall = performance.now() - f0;
   // Sanity: the fixture produces a real, busy-trimmed result.
   expect(first.length).toBeGreaterThan(100);
-  for (let k = 0; k < 5; k++) availability(input); // warm up
+  for (let k = 0; k < 10; k++) availability({ ...input, now: input.now - k * 60 }); // warm up
 
   const runs: number[] = [];
-  for (let k = 0; k < 30; k++) {
+  for (let k = 0; k < 200; k++) {
+    const call = { ...input, now: input.now - 600 - k * 60 }; // a different now on every call
     const t0 = performance.now();
-    availability(input);
+    availability(call);
     runs.push(performance.now() - t0);
   }
-  const batch = 50;
-  const b0 = performance.now();
-  for (let k = 0; k < batch; k++) availability(input);
-  const mean = (performance.now() - b0) / batch;
-
-  // The cold first call builds every Intl formatter and offset cache from nothing.
-  const c0 = performance.now();
-  availability({ ...input, now: input.now + 1 });
-  const cold = performance.now() - c0;
-
+  // Warm formatters but no memoized offsets: the same week one year later (not gated).
+  const year = 365 * 86_400;
+  const y0 = performance.now();
+  availability({
+    ...input,
+    now: input.now + year,
+    rangeStart: input.rangeStart + year,
+    rangeEnd: input.rangeEnd + year,
+  });
+  const newDates = performance.now() - y0;
   runs.sort((a, b) => a - b);
-  const median = runs[Math.floor(runs.length / 2)] as number;
-  const worst = runs[runs.length - 1] as number;
-  annotate(
-    `availability: ${first.length} starts; median ${median} ms, worst ${worst} ms (1 ms clock), mean ${mean.toFixed(3)} ms over ${batch}, single extra call ${cold} ms`,
+  const p50 = pct(runs, 50);
+  const p95 = pct(runs, 95);
+  const p99 = pct(runs, 99);
+  const max = runs[runs.length - 1] as number;
+  const mean = runs.reduce((a, b) => a + b, 0) / runs.length;
+  await annotate(
+    `availability: ${first.length} starts; 200 warm calls: p50 ${p50} ms, p95 ${p95} ms, p99 ${p99} ms, max ${max} ms, mean ${mean.toFixed(2)} ms (1 ms clock); first call in this isolate ${firstCall} ms; first call for dates a year later ${newDates} ms`,
   );
-  expect(median).toBeLessThan(10);
-  expect(mean).toBeLessThan(10);
+  expect(p95).toBeLessThan(10);
+  expect(p99).toBeLessThan(10);
 });

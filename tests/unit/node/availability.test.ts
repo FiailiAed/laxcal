@@ -765,3 +765,106 @@ describe("degenerate input returns [] or skips the bad item, and never throws (d
     expect(got.length).toBeLessThanOrEqual(MAX_SPAN_DAYS);
   });
 });
+
+describe("stored claim cells (S3)", () => {
+  const day = {
+    rules: daily("09:00", "12:00", "America/New_York"),
+    rangeStart: utc(2027, 6, 15, 4),
+    rangeEnd: utc(2027, 6, 16, 4),
+  };
+  const at = (h: number, m = 0) => utc(2027, 6, 15, h, m);
+
+  it("without claimedCells, cells come from the occurrence's buffers", () => {
+    const occurrences = [occ({ startAt: at(14), endAt: at(15), bufferAfterMin: 5 })];
+    expect(starts(input({ ...day, occurrences }))).toEqual(["2027-06-15T13:00"]);
+  });
+
+  it("with claimedCells, exactly the stored cells block, whatever the buffers say", () => {
+    // Stored at booking time with no buffer: 14:00-14:45Z. Buffers now say 5 minutes after.
+    const occurrences = [
+      occ({
+        startAt: at(14),
+        endAt: at(15),
+        bufferAfterMin: 5,
+        claimedCells: [at(14), at(14, 15), at(14, 30), at(14, 45)],
+      }),
+    ];
+    expect(starts(input({ ...day, occurrences }))).toEqual([
+      "2027-06-15T13:00",
+      "2027-06-15T15:00",
+    ]);
+  });
+
+  it("stored cells can block more than the buffers would; off-grid values floor to their cell", () => {
+    const occurrences = [occ({ startAt: at(14), endAt: at(15), claimedCells: [at(15, 20)] })];
+    // Only the 15:15Z cell is held: 60 minute starts at 14:30Z-15:15Z cover it.
+    expect(starts(input({ ...day, occurrences }))).toEqual([
+      "2027-06-15T13:00",
+      "2027-06-15T13:15",
+      "2027-06-15T13:30",
+      "2027-06-15T13:45",
+      "2027-06-15T14:00",
+      "2027-06-15T14:15",
+    ]);
+  });
+
+  it("an empty claimedCells blocks nothing; a row with no live seats ignores its cells", () => {
+    expect(
+      starts(
+        input({ ...day, occurrences: [occ({ startAt: at(14), endAt: at(15), claimedCells: [] })] }),
+      ).length,
+    ).toBe(9);
+    expect(
+      starts(
+        input({
+          ...day,
+          occurrences: [
+            occ({ startAt: at(14), endAt: at(15), liveSeats: 0, claimedCells: [at(14)] }),
+          ],
+        }),
+      ).length,
+    ).toBe(9);
+  });
+});
+
+describe("dates that do not exist are refused, not rolled over (S4)", () => {
+  // 2027-02-30 would roll over to 2027-03-02 (a Tuesday) if parsed loosely.
+  const range = { rangeStart: utc(2027, 3, 1, 5), rangeEnd: utc(2027, 3, 4, 5) };
+
+  it("a rule with such a validFrom or validTo is skipped", () => {
+    for (const extra of [
+      { validFrom: "2027-02-30" },
+      { validTo: "2027-02-30" },
+      { validTo: "2027-04-31" },
+    ]) {
+      expect(
+        availability(
+          input({ ...range, rules: daily("09:00", "10:00", "America/New_York", extra) }),
+        ),
+      ).toEqual([]);
+    }
+    // A real last day still works: 2027-02-28 ends before the range.
+    expect(
+      starts(
+        input({
+          ...range,
+          rules: daily("09:00", "10:00", "America/New_York", { validFrom: "2027-03-02" }),
+        }),
+      ),
+    ).toEqual(["2027-03-02T14:00", "2027-03-03T14:00"]);
+  });
+
+  it("an override with such a localDate is skipped", () => {
+    const got = starts(
+      input({
+        ...range,
+        rules: daily("09:00", "10:00", "America/New_York"),
+        overrides: [
+          { localDate: "2027-02-30", startLocal: "00:00", endLocal: "24:00", kind: "closed" },
+          { localDate: "2027-02-29", startLocal: "12:00", endLocal: "13:00", kind: "open" },
+        ],
+      }),
+    );
+    expect(got).toEqual(["2027-03-01T14:00", "2027-03-02T14:00", "2027-03-03T14:00"]);
+  });
+});

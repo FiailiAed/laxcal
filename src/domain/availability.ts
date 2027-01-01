@@ -42,7 +42,8 @@
 // Conflicts (8.1 step 6). The claim interval is [start - bufferBefore, start + minutes +
 // bufferAfter). A fresh start is dropped when its claim interval overlaps any busy interval, or
 // when a 15 minute cell it covers (cells.ts, the cells 8.2 writes) is covered by a live occurrence
-// (liveSeats > 0) with a different (session type, start).
+// (liveSeats > 0) with a different (session type, start). An occurrence's cells are its stored
+// `claimedCells` when the input carries them, otherwise the cells of its claim interval.
 //
 // Existing occurrences (8.1 step 7). A live occurrence of this session type with
 // seatsLeft = capacity - liveSeats > 0 is returned even when no rule covers it and even when a busy
@@ -81,6 +82,12 @@ export type Occurrence = {
   liveSeats: number;
   bufferBeforeMin: number;
   bufferAfterMin: number;
+  /**
+   * The cell starts this occurrence holds in `slot_claims`, when known (unix seconds, multiples of
+   * 900). When present they are used as is, instead of cells computed from the buffers above, so a
+   * session type whose buffers changed after booking still blocks exactly what was stored.
+   */
+  claimedCells?: readonly number[];
 };
 
 export type SessionType = {
@@ -122,11 +129,21 @@ function wallSeconds(s: string): number | null {
   return h * 3600 + min * 60;
 }
 
-/** 'YYYY-MM-DD' to days since 1970-01-01, or null. */
+/**
+ * 'YYYY-MM-DD' to days since 1970-01-01, or null. A date that does not exist (2027-02-30) is
+ * refused rather than rolled over, so the rule or override that carries it is skipped.
+ */
 function dayNumber(s: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const ms = Date.parse(`${s}T00:00:00Z`);
-  return Number.isNaN(ms) ? null : ms / 86_400_000;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const ms = Date.UTC(y, mo - 1, d);
+  const back = new Date(ms);
+  return back.getUTCFullYear() === y && back.getUTCMonth() === mo - 1 && back.getUTCDate() === d
+    ? ms / 86_400_000
+    : null;
 }
 
 /** 0 = Sunday. Day 0 (1970-01-01) was a Thursday. */
@@ -177,28 +194,56 @@ function formatterFor(tz: string): Intl.DateTimeFormat | null {
 }
 
 /**
- * One zone over the UTC span [from, to]. `Intl` is asked once per 24 hours of the span, plus about
- * 18 times to find each offset change by binary search; every other lookup is arithmetic, so no
- * candidate ever calls `Intl`. Lookups are exact inside [from, to], which the caller makes wide
- * enough for every instant it asks about. No zone changes its offset twice within 24 hours.
- * Returns null for a zone Intl does not know.
+ * UTC offsets already read from Intl, by zone name and instant. Like the formatters, an entry is a
+ * pure function of its key and holds no request data, so keeping it for the life of the isolate
+ * does not change any result; it only saves later calls the Intl work. Sample instants sit on a
+ * fixed UTC day grid and the binary searches between them are deterministic, so calls with a
+ * different `now` reuse the same entries. Emptied when it passes OFFSETS_MAX entries.
+ */
+const offsetMemo = new Map<string, Map<number, number>>();
+let offsetCount = 0;
+const OFFSETS_MAX = 20_000;
+
+/**
+ * One zone over the UTC span [from, to]. `Intl` is asked once per 24 hours of the span (on the UTC
+ * day grid), plus about 17 times to find each offset change by binary search, and each answer is
+ * memoized; every other lookup is arithmetic, so no candidate ever calls `Intl`. Lookups are exact
+ * inside [from, to], which the caller makes wide enough for every instant it asks about. No zone
+ * changes its offset twice within 24 hours. Returns null for a zone Intl does not know.
  */
 function makeZone(tz: string, from: number, to: number): Zone | null {
   const fmt = formatterFor(tz);
   if (fmt === null) return null;
-  /** UTC offset in seconds at instant t, from Intl. */
+  if (offsetCount > OFFSETS_MAX) {
+    offsetMemo.clear();
+    offsetCount = 0;
+  }
+  let memo = offsetMemo.get(tz);
+  if (memo === undefined) {
+    memo = new Map();
+    offsetMemo.set(tz, memo);
+  }
+  const known = memo;
+  /** UTC offset in seconds at instant t, from Intl (memoized). */
   const ask = (t: number): number => {
-    const p = { year: 0, month: 1, day: 1, hour: 0, minute: 0, second: 0 };
-    for (const part of fmt.formatToParts(t * 1000)) {
-      if (part.type in p) p[part.type as keyof typeof p] = Number(part.value);
+    let o = known.get(t);
+    if (o === undefined) {
+      const p = { year: 0, month: 1, day: 1, hour: 0, minute: 0, second: 0 };
+      for (const part of fmt.formatToParts(t * 1000)) {
+        if (part.type in p) p[part.type as keyof typeof p] = Number(part.value);
+      }
+      o = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - t;
+      known.set(t, o);
+      offsetCount++;
     }
-    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - t;
+    return o;
   };
 
-  const base = ask(from);
+  const start = Math.floor(from / DAY) * DAY;
+  const base = ask(start);
   const changes: { at: number; before: number; after: number }[] = [];
-  for (let prevT = from, prevO = base; prevT < to; ) {
-    const t = Math.min(prevT + DAY, to);
+  for (let prevT = start, prevO = base; prevT < to; ) {
+    const t = prevT + DAY;
     const o = ask(t);
     if (o !== prevO) {
       let lo = prevT;
@@ -390,12 +435,16 @@ export function availability(input: AvailabilityInput): Slot[] {
   for (const o of input.occurrences) {
     if (!(o.liveSeats > 0)) continue;
     const key = occurrenceKey(o.sessionTypeId, o.startAt);
-    const { first, end } = cellSpan(
-      claimInterval(o.startAt, o.endAt, o.bufferBeforeMin, o.bufferAfterMin),
-    );
-    for (let c = first; c < end; c += CELL_SECONDS) {
+    const take = (c: number) => {
       const had = owner.get(c);
       owner.set(c, had === undefined || had === key ? key : "*");
+    };
+    if (o.claimedCells !== undefined) {
+      // Stored cells; an off-grid value is floored to the cell that holds it.
+      for (const c of o.claimedCells) take(Math.floor(c / CELL_SECONDS) * CELL_SECONDS);
+    } else {
+      const span = cellSpan(claimInterval(o.startAt, o.endAt, o.bufferBeforeMin, o.bufferAfterMin));
+      for (let c = span.first; c < span.end; c += CELL_SECONDS) take(c);
     }
   }
 
@@ -424,7 +473,8 @@ export function availability(input: AvailabilityInput): Slot[] {
   }
 
   // Step 7: occurrence rows of this session type. Duplicate rows (impossible under the UNIQUE key)
-  // take the fewest seats, so the result does not depend on input order.
+  // take the fewest seats, so the result does not depend on input order. A live row's start is
+  // returned as is, even if it is off the 15 minute grid (rows are written from grid starts).
   const rows = new Map<number, { seatsLeft: number; live: boolean }>();
   for (const o of input.occurrences) {
     if (o.sessionTypeId !== st.id) continue;
