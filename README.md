@@ -19,6 +19,9 @@ To sign in locally, create `.dev.vars` (git-ignored) with one line, `GOOGLE_CLIE
 development client's secret, then open http://localhost:8787/login in Chrome or Firefox. Only
 Google test users can sign in. Without the file, sign-in answers "Sign-in is not configured."
 
+To see one free booking go through the code step by step, with the file and line of each step,
+run `node --experimental-strip-types scripts/trace-booking.ts`. It uses the local database only.
+
 ## The ten pull request checks
 
 All are required. They run in this order (`.github/workflows/ci.yml`).

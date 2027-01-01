@@ -14,7 +14,7 @@ INSERT INTO memberships (org_id, user_id, role, created_at) VALUES
 INSERT INTO locations (id, org_id, name, address, created_at) VALUES
 ('fkqaj4qvrevb5guwxx6qszpqcu', '2oxbjzkjs5sbhcqd5ucvgjirmi', 'Fixture Field 00 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture', '100 Fixture Road, Example Town, NJ 08000 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture', 1892246400);
 INSERT INTO session_types (id, org_id, trainer_id, slug, name, minutes, price_cents, currency, capacity, location_id, buffer_before_min, buffer_after_min, min_notice_hours, max_days_ahead, active, created_at) VALUES
-('ro73jzjq7e4hlddpyhpz4rjjem', '2oxbjzkjs5sbhcqd5ucvgjirmi', '4orf4cfxvzfjuj6fzyclim33qa', 'fx-session-00', 'Fixture Session 00 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixtu', 480, 100000, 'usd', 100, 'fkqaj4qvrevb5guwxx6qszpqcu', 0, 0, 0, 60, 1, 1892246400);
+('ro73jzjq7e4hlddpyhpz4rjjem', '2oxbjzkjs5sbhcqd5ucvgjirmi', '4orf4cfxvzfjuj6fzyclim33qa', 'fx-session-00', 'Fixture Session 00 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixtu', 480, 100000, 'usd', 100, 'fkqaj4qvrevb5guwxx6qszpqcu', 0, 0, 0, 3650, 1, 1892246400);
 INSERT INTO availability_rules (id, trainer_id, weekday, start_local, end_local, tz, valid_from, valid_to, created_at) VALUES
 ('uwzltfoiakacdq5oysqv6sbmbm', '4orf4cfxvzfjuj6fzyclim33qa', 0, '08:00', '18:00', 'America/New_York', NULL, NULL, 1892246400),
 ('yz7vho4sasnqmdewnupouuoxai', '4orf4cfxvzfjuj6fzyclim33qa', 1, '08:00', '18:00', 'America/New_York', NULL, NULL, 1892246400),

@@ -101,6 +101,16 @@ describe("wrangler.jsonc environments", () => {
     });
   });
 
+  it("WP7: the booking keys are plain values only at the top level (local); environments use secrets", () => {
+    const keys = ["RATE_LIMIT_KEY", "FORM_TOKEN_KEY"];
+    const top = (config as unknown as { vars?: Record<string, string> }).vars ?? {};
+    for (const k of keys) expect(top[k]).toBe("local-development-only-not-secret");
+    for (const [name, e] of Object.entries(envs)) {
+      const vars = (e as { vars?: Record<string, string> }).vars ?? {};
+      for (const k of keys) expect(vars[k], `${name} must not define ${k}`).toBeUndefined();
+    }
+  });
+
   it("every Worker name and database is distinct", () => {
     const all = [config, ...Object.values(envs)];
     expect(new Set(all.map((e) => e.name)).size).toBe(all.length);

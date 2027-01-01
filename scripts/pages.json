@@ -38,5 +38,25 @@
     "path": "/app/hours/overrides/lkihxm2dydtitbzjhmvtwaj2iq",
     "fixtureSql": "tests/fixtures/budget/lists.sql",
     "signedIn": true
+  },
+  {
+    "name": "org",
+    "path": "/fx-org-page",
+    "fixtureSql": "tests/fixtures/budget/org-page.sql"
+  },
+  {
+    "name": "session",
+    "path": "/fx-session-page/fx-session-00?from=2030-01-07",
+    "fixtureSql": "tests/fixtures/budget/session-page.sql"
+  },
+  {
+    "name": "book",
+    "path": "/fx-book-page/fx-session-00/book?start=1894021200",
+    "fixtureSql": "tests/fixtures/budget/book-page.sql"
+  },
+  {
+    "name": "booking",
+    "path": "/b/Zml4dHVyZS1ib29raW5nMQ",
+    "fixtureSql": "tests/fixtures/budget/confirmed-booking.sql"
   }
 ]

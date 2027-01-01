@@ -158,4 +158,11 @@ select {
 form + form {
   margin-top: 1.5rem;
 }
+.hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
 </style></head><body><main><h1>Set up your organization</h1><p class="notice" role="alert">That link name is taken. Choose another.</p><form method="post" action="/app/start"><input type="hidden" name="_csrf" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/><div class="field"><label for="name">Organization name</label><input id="name" name="name" type="text" value="NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN" required="" autocomplete="organization" aria-describedby="name-error" aria-invalid="true"/><p class="error" id="name-error">Use at most 80 characters.</p></div><div class="field"><label for="slug">Link name</label><p class="hint" id="slug-hint">Your booking page is laxcal.co/ and this name. 3 to 40 lower-case letters, digits or hyphens.</p><input id="slug" name="slug" type="text" value="a--b" required="" aria-describedby="slug-hint slug-error" aria-invalid="true"/><p class="error" id="slug-error">Use lower-case letters, digits and single hyphens, starting and ending with a letter or digit.</p></div><div class="field"><label for="tz">Time zone</label><p class="hint" id="tz-hint">For example America/New_York or America/Chicago.</p><input id="tz" name="tz" type="text" value="Mars/Olympus" required="" aria-describedby="tz-hint tz-error" aria-invalid="true"/><p class="error" id="tz-error">Enter a time zone such as America/New_York.</p></div><div class="field check"><input type="checkbox" id="consent" name="marketing_consent" value="1" checked=""/><label for="consent">[[LEGAL: marketing consent]]</label></div><button type="submit">Create organization</button></form><form method="post" action="/auth/logout"><input type="hidden" name="_csrf" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/><button type="submit">Sign out</button></form></main><footer><a href="/">Powered by LAXCAL</a></footer></body></html>

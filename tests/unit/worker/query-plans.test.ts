@@ -7,9 +7,12 @@ import { describe, expect, it } from "vitest";
 import * as admin from "../../../src/db/admin.ts";
 import * as availability from "../../../src/db/availability.ts";
 import * as bookings from "../../../src/db/bookings.ts";
+import * as claims from "../../../src/db/claims.ts";
+import * as effects from "../../../src/db/effects.ts";
 import * as health from "../../../src/db/health.ts";
 import * as occurrences from "../../../src/db/occurrences.ts";
 import * as organizations from "../../../src/db/organizations.ts";
+import * as publicPages from "../../../src/db/public.ts";
 import * as sessionTypes from "../../../src/db/session-types.ts";
 import * as sessions from "../../../src/db/sessions.ts";
 import * as users from "../../../src/db/users.ts";
@@ -21,9 +24,12 @@ const MODULES = {
   admin,
   availability,
   bookings,
+  claims,
+  effects,
   health,
   occurrences,
   organizations,
+  publicPages,
   sessions,
   sessionTypes,
   users,
@@ -57,6 +63,22 @@ const cases = Object.entries(MODULES).flatMap(([mod, m]) =>
 // Only SELECT-shaped statements have a read plan. A plain INSERT ... VALUES reads nothing.
 const reads = cases.filter(([, sql]) => /\bSELECT\b/.test(sql) && !/^SELECT 1 AS ok$/.test(sql));
 
+/**
+ * Plan steps that read a whole table. "SCAN t" or "SCAN t USING INDEX i" (a full index walk) are
+ * both full reads of a table. "SCAN CONSTANT ROW" and subquery/CTE scans are not table reads, and
+ * neither is the scan of `json_each(?N)`: it walks the JSON list bound to the statement (WP7's
+ * claim batch inserts one slot_claims row per cell of a bound list), not a table. Only an alias
+ * the statement gives json_each(?N) is exempt.
+ */
+function tableScans(sql: string, steps: string[]): string[] {
+  const lists = new Set([...sql.matchAll(/json_each\(\?\d+\)\s+(\w+)/g)].map((m) => m[1]));
+  return steps.filter((s) => {
+    if (!/^SCAN (?!CONSTANT ROW)/.test(s)) return false;
+    const m = /^SCAN (\w+) VIRTUAL TABLE INDEX \d+:/.exec(s);
+    return !(m && lists.has(m[1]));
+  });
+}
+
 describe("AC-3.1: every query uses an index", () => {
   it("collects the queries", () => {
     expect(reads.length).toBeGreaterThanOrEqual(20);
@@ -86,10 +108,17 @@ describe("AC-3.1: every query uses an index", () => {
   it.each(reads)("%s", async (_name, sql) => {
     const steps = await plan(sql);
     expect(steps.length).toBeGreaterThan(0);
-    // "SCAN t" or "SCAN t USING INDEX i" (a full index walk) are both full reads of a table.
-    // "SCAN CONSTANT ROW" and subquery/CTE scans are not table reads.
-    const scans = steps.filter((s) => /^SCAN (?!CONSTANT ROW)/.test(s));
-    expect(scans, steps.join("\n")).toEqual([]);
+    expect(tableScans(sql, steps), steps.join("\n")).toEqual([]);
+  });
+
+  it("the json_each exemption is narrow: only the alias of json_each(?N) may be scanned", async () => {
+    const sql = "SELECT j.value FROM bookings b, json_each(?1) j WHERE b.booker_email = j.value";
+    const steps = await plan(sql);
+    // The bound list is scanned (allowed); bookings has no index on booker_email (a table scan).
+    expect(tableScans(sql, steps).join("\n")).toMatch(/^SCAN b/);
+    expect(tableScans("SELECT 1", ["SCAN j VIRTUAL TABLE INDEX 1:"])).toEqual([
+      "SCAN j VIRTUAL TABLE INDEX 1:",
+    ]);
   });
 
   it("the bookings page reads its rows in index order (no sort)", async () => {

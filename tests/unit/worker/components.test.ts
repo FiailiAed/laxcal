@@ -53,6 +53,11 @@ it("time link shows the time zone (P4)", () => {
     '<a class="time" href="/a?b=1&amp;c=2">4:00 PM EDT</a>',
   );
   safe(html(TimeLink({ href: EVIL, time: EVIL, tz: EVIL })));
+  // WP7: a time with several places can say how many are left.
+  expect(html(TimeLink({ href: "/a", time: "4:00 PM", tz: "EDT", note: "3 left" }))).toBe(
+    '<a class="time" href="/a">4:00 PM EDT, 3 left</a>',
+  );
+  safe(html(TimeLink({ href: "/a", time: "4:00 PM", tz: "EDT", note: EVIL })));
 });
 
 it("day list groups time links under a day heading", () => {

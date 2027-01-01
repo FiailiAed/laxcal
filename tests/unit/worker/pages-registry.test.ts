@@ -39,7 +39,9 @@ async function unregisteredHtmlRoutes(
     if (/[:*]/.test(r.path)) {
       // Cannot be requested without a concrete URL: it needs a registered page that matches it.
       const re = patternToRegExp(r.path);
-      if (!registered.some((p) => re.test(p.path))) missing.push(`${r.path} (pattern)`);
+      // A route matches the path only; a registered page's query string (?start=) is not part of it.
+      const path = (p: { path: string }) => p.path.split("?")[0] ?? "";
+      if (!registered.some((p) => re.test(path(p)))) missing.push(`${r.path} (pattern)`);
       continue;
     }
     const res = await a.request(r.path, {}, bindings);

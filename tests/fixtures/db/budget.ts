@@ -182,6 +182,17 @@ export function orgPageFixture(): Fixture {
   };
 }
 
+/**
+ * WP7: the booker pages render with the real clock, and the engine drops starts beyond
+ * now + max_days_ahead (PLAN 8.1 step 5). The forms allow at most 365 days; these two fixtures use
+ * ten years (the schema allows any value from 1), so pages dated 2030-01-07 render from today until
+ * 2036. Only the horizon differs from a form-valid session type.
+ */
+export const RENDER_HORIZON_DAYS = 3650;
+
+/** The book-page fixture's start: 2030-01-07 08:00 EST, the first start of its day. */
+export const BOOK_PAGE_START = FIXTURE_NOW + 8 * HOUR + EST;
+
 export const SESSION_PAGE = { days: 14, startsPerDay: 40, minutes: 15, capacity: 8 } as const;
 
 /**
@@ -195,6 +206,7 @@ export function sessionPageFixture(): Fixture {
     minutes: SESSION_PAGE.minutes,
     capacity: SESSION_PAGE.capacity,
     min_notice_hours: 0,
+    max_days_ahead: RENDER_HORIZON_DAYS,
   });
   const occurrences: Row[] = [];
   const bookings: Row[] = [];
@@ -229,7 +241,7 @@ export function bookPageFixture(): Fixture {
     rows: {
       ...b.rows,
       locations: [location(key, b.orgId, 0)],
-      session_types: [sessionType(key, b, 0)],
+      session_types: [sessionType(key, b, 0, { max_days_ahead: RENDER_HORIZON_DAYS })],
       availability_rules: fullWeekRules(key, b.trainerId),
     },
   };

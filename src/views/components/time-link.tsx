@@ -5,12 +5,15 @@ export type TimeLinkProps = {
   time: string;
   /** P4: time zone abbreviation of this instant, for example "EDT". */
   tz: string;
+  /** Optional extra, for example "3 left". */
+  note?: string;
 };
 
-export function TimeLink({ href, time, tz }: TimeLinkProps) {
+export function TimeLink({ href, time, tz, note }: TimeLinkProps) {
   return (
     <a class="time" href={href}>
       {time} {tz}
+      {note ? `, ${note}` : null}
     </a>
   );
 }

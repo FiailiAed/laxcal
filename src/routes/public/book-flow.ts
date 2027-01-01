@@ -1,0 +1,275 @@
+// Copyright 1822 LACROSSE LLC
+// The public booking flow (PLAN 8.2, 8.3) as plain functions, with no HTTP and no views, so the
+// routes in ./booking.ts and scripts/trace-booking.ts (AC-7.7) run exactly the same code.
+import { confirmHold, holdSlot } from "../../db/claims.ts";
+import { claimEffects, finishEffects, releaseEffects } from "../../db/effects.ts";
+import { newId } from "../../db/ids.ts";
+import { getOrgBySlug, type Organization } from "../../db/organizations.ts";
+import { type EngineRows, loadEngineRows } from "../../db/public.ts";
+import { getSessionTypeBySlug, type SessionType } from "../../db/session-types.ts";
+import { availability, type Occurrence } from "../../domain/availability.ts";
+import type { BookerValues } from "../../domain/booking-form.ts";
+import { transition } from "../../domain/booking-states.ts";
+import {
+  type CalendarCheck,
+  checkCalendar,
+  claimPlan,
+  HOLD_SECONDS,
+  HOLDS_PER_NETWORK_PER_HOUR,
+  LIVE_HOLDS_PER_EMAIL,
+  policySnapshot,
+  RATE_WINDOW_SECONDS,
+} from "../../domain/claim.ts";
+import { type EffectHandlers, type RunResult, runEffects } from "../../domain/effects.ts";
+import { checkSlug } from "../../domain/org-setup.ts";
+import { addDays, checkSessionSlug } from "../../domain/session-setup.ts";
+import { type Described, describeAll, utcMidnight } from "../../domain/time.ts";
+import { randomToken, sha256Hex } from "../../platform/crypto.ts";
+import type { Db } from "../../platform/sql.ts";
+import type { CalendarProvider } from "../../providers/calendar/index.ts";
+
+/** GET /{org}/{session} shows this many local days (PLAN 9.1). */
+export const DAYS_SHOWN = 14;
+
+/** Milliseconds spent, for Server-Timing (SEC7). */
+export type Timing = { db: number; avail: number };
+
+const DAY = 86_400;
+
+async function timed<T>(t: Timing, key: keyof Timing, work: () => Promise<T> | T): Promise<T> {
+  const start = performance.now();
+  try {
+    return await work();
+  } finally {
+    t[key] += performance.now() - start;
+  }
+}
+
+/**
+ * Step 1 of every public page: the organization named by the slug. A slug that cannot be an
+ * organization's (reserved, P6, or malformed) is not looked up.
+ */
+export async function findOrg(db: Db, slug: string, t: Timing): Promise<Organization | null> {
+  if (!checkSlug(slug).ok) return null;
+  return timed(t, "db", () => getOrgBySlug(slug, db));
+}
+
+/** The organization's active session type named by the slug. */
+export async function findSessionType(
+  db: Db,
+  org: Organization,
+  slug: string,
+  t: Timing,
+): Promise<SessionType | null> {
+  if (!checkSessionSlug(slug).ok) return null;
+  const st = await timed(t, "db", () => getSessionTypeBySlug(org.id, slug, db));
+  return st && st.active === 1 ? st : null;
+}
+
+export type Slots = {
+  /** Bookable starts on the DAYS_SHOWN local days from `fromDate`, ascending, described in org tz. */
+  slots: (Described & { seatsLeft: number })[];
+  /** The trainer's calendar connection, for step 2 of the claim. */
+  calendar: EngineRows["calendar"];
+};
+
+/**
+ * Engine input from D1 rows (PLAN 8.1). Occurrences of other session types, and of this type at
+ * other starts, block exactly the cells stored in slot_claims for them, so a buffer changed after
+ * booking never disagrees with I1.
+ */
+export function engineOccurrences(st: SessionType, rows: EngineRows): Occurrence[] {
+  const key = (typeId: string, startAt: number) => `${typeId}@${startAt}`;
+  const cells = new Map<string, { typeId: string; startAt: number; cells: number[] }>();
+  for (const c of rows.claims) {
+    const k = key(c.sessionTypeId, c.startAt);
+    const entry = cells.get(k) ?? { typeId: c.sessionTypeId, startAt: c.startAt, cells: [] };
+    entry.cells.push(c.cellStart);
+    cells.set(k, entry);
+  }
+  const out: Occurrence[] = rows.seats.map((s) => {
+    const stored = cells.get(key(st.id, s.startAt));
+    cells.delete(key(st.id, s.startAt));
+    return {
+      sessionTypeId: st.id,
+      startAt: s.startAt,
+      endAt: s.endAt,
+      capacity: s.capacity,
+      liveSeats: s.liveSeats,
+      bufferBeforeMin: st.bufferBeforeMin,
+      bufferAfterMin: st.bufferAfterMin,
+      ...(stored ? { claimedCells: stored.cells } : {}),
+    };
+  });
+  // Live claims of other occurrences: only their cells matter here.
+  for (const c of cells.values()) {
+    out.push({
+      sessionTypeId: c.typeId,
+      startAt: c.startAt,
+      endAt: c.startAt,
+      capacity: 1,
+      liveSeats: 1,
+      bufferBeforeMin: 0,
+      bufferAfterMin: 0,
+      claimedCells: c.cells,
+    });
+  }
+  return out;
+}
+
+/**
+ * PLAN 8.1 for the DAYS_SHOWN local days from `fromDate` (org tz): one D1 batch, then the engine.
+ * The engine is asked for a day more on each side (any zone is within 14 hours of UTC) and the
+ * starts are then kept by their local date.
+ */
+export async function loadSlots(
+  db: Db,
+  org: Organization,
+  st: SessionType,
+  fromDate: string,
+  now: number,
+  t: Timing,
+): Promise<Slots> {
+  const lastDate = addDays(fromDate, DAYS_SHOWN - 1);
+  const fromAt = utcMidnight(fromDate) - DAY;
+  const toAt = utcMidnight(lastDate) + 2 * DAY;
+  const rows = await timed(t, "db", () =>
+    loadEngineRows(
+      org.id,
+      {
+        trainerId: st.trainerId,
+        sessionTypeId: st.id,
+        fromAt,
+        toAt,
+        fromDate: addDays(fromDate, -1),
+        toDate: addDays(lastDate, 1),
+        now,
+      },
+      db,
+    ),
+  );
+  const slots = await timed(t, "avail", () => {
+    const found = availability({
+      rules: rows.rules,
+      overrides: rows.overrides,
+      busy: rows.busy,
+      occurrences: engineOccurrences(st, rows),
+      sessionType: st,
+      rangeStart: fromAt,
+      rangeEnd: toAt,
+      now,
+      orgTz: org.tz,
+    });
+    const described = describeAll(
+      found.map((s) => s.startAt),
+      org.tz,
+    );
+    return described
+      .map((d, i) => ({ ...d, seatsLeft: found[i]?.seatsLeft ?? 0 }))
+      .filter((d) => d.date >= fromDate && d.date <= lastDate);
+  });
+  return { slots, calendar: rows.calendar };
+}
+
+export type BookDeps = {
+  now: () => number;
+  calendar: CalendarProvider;
+  effects: EffectHandlers;
+  sleep: (ms: number) => Promise<void>;
+};
+
+export type BookResult =
+  | { ok: true; bookingId: string; token: string; effects: RunResult; confirmed: boolean }
+  | {
+      ok: false;
+      reason: "conflict" | "calendar-unavailable" | "taken" | "network-limit" | "email-limit";
+    };
+
+/**
+ * PLAN 8.2 steps 2 to 5 for a free session, then 8.3 "none -> held -> confirmed". The caller has
+ * already validated the form, the form token and the start (step 1). Returns the booker's private
+ * link token; only its SHA-256 is stored (SEC3).
+ */
+export async function bookFree(
+  db: Db,
+  deps: BookDeps,
+  org: Organization,
+  st: SessionType,
+  startAt: number,
+  booker: BookerValues,
+  networkHash: string,
+  calendar: EngineRows["calendar"],
+  t: Timing,
+): Promise<BookResult> {
+  const now = deps.now();
+  const plan = claimPlan(st, startAt);
+
+  // Step 2: the trainer's calendar, if connected.
+  const check: CalendarCheck = await checkCalendar(
+    calendar,
+    () =>
+      deps.calendar.freeBusy(
+        { trainerId: st.trainerId },
+        [],
+        plan.interval.startAt,
+        plan.interval.endAt,
+      ),
+    plan.interval,
+    now,
+    deps.sleep,
+  );
+  if (check === "conflict") return { ok: false, reason: "conflict" };
+  if (check === "unavailable") return { ok: false, reason: "calendar-unavailable" };
+
+  // Steps 3 and 4: the claim batch.
+  const token = randomToken(16);
+  const bookingId = newId();
+  const held = await timed(t, "db", async () =>
+    holdSlot(
+      org.id,
+      {
+        bookingId,
+        tokenHash: await sha256Hex(token),
+        newOccurrenceId: newId(),
+        sessionTypeId: st.id,
+        trainerId: st.trainerId,
+        startAt,
+        endAt: plan.endAt,
+        cells: plan.cells,
+        cellsFrom: plan.first,
+        cellsTo: plan.end,
+        booker,
+        priceCents: st.priceCents,
+        currency: st.currency,
+        policyJson: policySnapshot(org),
+        networkHash,
+        now,
+        holdExpiresAt: now + HOLD_SECONDS,
+        limits: {
+          perNetworkPerHour: HOLDS_PER_NETWORK_PER_HOUR,
+          liveHoldsPerEmail: LIVE_HOLDS_PER_EMAIL,
+          windowSeconds: RATE_WINDOW_SECONDS,
+        },
+      },
+      db,
+    ),
+  );
+  if (held.status !== "held") return { ok: false, reason: held.status };
+
+  // 8.3: none -> held (claim succeeded), then held -> confirmed (free session). Pure decisions;
+  // the D1 write and the effects follow them.
+  const toHeld = transition("none", { type: "claim_succeeded", paid: false });
+  const toConfirmed = transition(toHeld.ok ? toHeld.state : "none", { type: "free_session" });
+  if (!toConfirmed.ok) throw new Error("booking state machine refused a free booking");
+  const confirmed = await timed(t, "db", () => confirmHold(org.id, bookingId, deps.now(), db));
+  const effects = confirmed
+    ? await timed(t, "db", () =>
+        runEffects(bookingId, toConfirmed.effects, deps.effects, {
+          claim: (id, names) => claimEffects(org.id, id, names, deps.now(), db),
+          done: (id, names) => finishEffects(org.id, id, names, deps.now(), db),
+          release: (id, names) => releaseEffects(org.id, id, names, db),
+        }),
+      )
+    : { ran: [], skipped: [], failed: [] };
+  return { ok: true, bookingId, token, effects, confirmed };
+}
