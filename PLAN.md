@@ -1,6 +1,6 @@
 # LAXCAL build plan (agent format)
 
-version: 1.7
+version: 1.8
 date: 2027-01-01
 status: approved by Colin 2026-11-16
 human_source: https://claude.ai/artifact/P59zhYajuzM7sxXJ1Tiy56
@@ -77,6 +77,9 @@ Actors:
 | D26 | `availability_overrides` has no `tz` column. An override's `start_local` and `end_local` are wall time in the organization's `tz`, even when a weekly rule uses another zone. The hours pages label them that way, and WP6 MUST read them that way | decided 2027-01-01 |
 | D27 | Locations belong to the organization. For now any member (owner or trainer) may create, edit and delete them. A later work package scopes permissions for trainers who are not owners | decided 2027-01-01 |
 | D28 | At most 50 locations per organization and 50 running weekly rules per trainer, so list pages stay inside C1 | decided 2027-01-01 |
+| D29 | When an `open` and a `closed` override overlap, `closed` wins. To open only part of a day, a trainer closes the rest of it. The hours page says so | decided 2027-01-01 |
+| D30 | On the day clocks go back, a start whose wall time occurs twice is offered only at its first occurrence (PLAN 8.1 step 3). Offering both, labelled by zone abbreviation, is out of scope for v1 | decided 2027-01-01 |
+| D31 | `end_local` may be `24:00` (the schema already allows it). The hours forms accept `24:00` as an end time, not as a start. Small WP5 follow-up | decided 2027-01-01 |
 
 The payments adapter (section 9.4) MUST hide the charge type so D2 can change without touching routes.
 

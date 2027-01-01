@@ -39,3 +39,6 @@ WP0 status on this date: H0.3 done (verified by the Director). H0.1, H0.2 and H0
 | D26 | Overrides are wall time in the organization's zone; WP6 reads them that way. Colin: "Yes" | `availability_overrides` has no `tz` column, and no migration in WP5 |
 | D27 | Any organization member may manage locations for now. Colin: "Yes for now, will want to scope permissions for trainers that are not admins of the organization" | Locations are shared by the organization; role scoping comes later |
 | D28 | Cap 50 locations per organization (Colin: "Yes") and 50 running weekly rules per trainer (WP5 review S1) | Keeps /app/sessions and /app/hours bounded under C1 |
+| D29 | Closed wins when open and closed overrides overlap. Colin: "use your recommendations" | Never offers time the trainer closed; WP6 review agreed |
+| D30 | Repeated fall-back wall times offered once, at the first occurrence. Colin: "use your recommendations" | Follows PLAN 8.1 step 3; affects at most 4 starts a year |
+| D31 | Hours forms accept 24:00 as an end time. Colin: "use your recommendations" | Without it a window cannot reach midnight and the last quarter-hour start is lost |
