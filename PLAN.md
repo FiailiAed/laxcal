@@ -1,6 +1,6 @@
 # LAXCAL build plan (agent format)
 
-version: 1.5
+version: 1.6
 date: 2026-12-31
 status: approved by Colin 2026-11-16
 human_source: https://claude.ai/artifact/P59zhYajuzM7sxXJ1Tiy56
@@ -73,6 +73,7 @@ Actors:
 | D22 | Until laxcal.co is registered (H0.1), staging runs on its `workers.dev` address instead of staging.laxcal.co. The staging smoke test reads the URL from the deploy, not from a fixed name. Production is unchanged: laxcal.co only, no `workers.dev` | decided 2026-12-30 |
 | D23 | The repo is public (Colin, 2026-12-30). This replaces D18: environments, environment secrets, branch protection and required reviewers are free on public repos. The D19 gate stays, and the `production` environment also gets Colin as required reviewer (HUMAN). There is still no LICENSE file (O4) | decided 2026-12-30 |
 | D24 | C1 is judged at Brotli quality 4, the level Cloudflare sends. Measured on staging at G1: for `/`, CI q4 1,083 bytes and Cloudflare Brotli 1,082. The limit stays 14,000 and q11 becomes report only. This replaces the q11 rule in D13. Chrome receives zstd, about 13% larger than q4 (1,219 bytes for `/`); re-measure at WP7 | decided 2026-12-31 |
+| D25 | WP4's security review ran on claude-opus-5-5 instead of claude-fable-5-2, because Fable was out of usage credits (Colin: "Use Opus instead"). It was a fresh session, separate from the WP4 Review agent, and returned SECURITY APPROVE. Later `sec: true` packages go back to claude-fable-5-2 unless Colin decides otherwise | decided 2026-12-31 |
 
 The payments adapter (section 9.4) MUST hide the charge type so D2 can change without touching routes.
 
