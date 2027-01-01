@@ -133,5 +133,15 @@ describe("SEC5: the client network", () => {
       "localhost.evil.example",
     ])
       expect(usableKey(DEV_PLACEHOLDER_KEY, host)).toBe(false);
+    // Padded with whitespace, or inside a longer value, it is still the placeholder (review L4).
+    for (const padded of [
+      ` ${DEV_PLACEHOLDER_KEY} `,
+      `${DEV_PLACEHOLDER_KEY}\n`,
+      `\t${DEV_PLACEHOLDER_KEY}`,
+      `x${DEV_PLACEHOLDER_KEY}x`,
+    ]) {
+      expect(usableKey(padded, "laxcal.co"), JSON.stringify(padded)).toBe(false);
+      expect(usableKey(padded, "localhost")).toBe(true);
+    }
   });
 });

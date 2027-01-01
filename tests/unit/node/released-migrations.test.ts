@@ -3,7 +3,7 @@
 // new migrations are fine. Each case builds a throwaway git repository with a `main` branch and a
 // feature branch, like a pull request against origin/main.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -92,13 +92,39 @@ describe("released migrations", () => {
     });
   });
 
-  it("parses name-status output", () => {
+  it("parses name-status output: every status but A fails", () => {
     expect(
-      releasedProblems("M\tmigrations/a.sql\nD\tmigrations/b.sql\nA\tmigrations/c.sql\n"),
+      releasedProblems(
+        "M\tmigrations/a.sql\nD\tmigrations/b.sql\nA\tmigrations/c.sql\nT\tmigrations/d.sql\nX\tmigrations/e.sql\n",
+      ),
     ).toEqual([
       "migrations/a.sql: changes a migration that is already on main",
       "migrations/b.sql: deletes a migration that is already on main",
+      "migrations/d.sql: T change to a migration that is already on main",
+      "migrations/e.sql: X change to a migration that is already on main",
     ]);
+  });
+
+  it("a migration replaced by a symlink (type change) fails", () => {
+    const d = repo();
+    rmSync(join(d, "migrations/0002_more.sql"));
+    symlinkSync("0001_init.sql", join(d, "migrations/0002_more.sql"));
+    commit(d);
+    expect(checkReleased(join(d, "migrations"), "main")).toMatchObject({
+      problems: ["migrations/0002_more.sql: T change to a migration that is already on main"],
+    });
+  });
+
+  it("a new migration that sorts before the last one on main fails (out of order)", () => {
+    const d = repo();
+    writeFileSync(join(d, "migrations/0001_zz_late.sql"), "CREATE TABLE z (id INTEGER);\n");
+    writeFileSync(join(d, "migrations/0003_ok.sql"), "CREATE TABLE y (id INTEGER);\n");
+    commit(d);
+    expect(checkReleased(join(d, "migrations"), "main")).toMatchObject({
+      problems: [
+        "migrations/0001_zz_late.sql: a new migration must sort after 0002_more.sql, the last one on main (staging applies them in name order)",
+      ],
+    });
   });
 
   it("scripts/check-migrations.ts stops with FAIL before applying anything", () => {

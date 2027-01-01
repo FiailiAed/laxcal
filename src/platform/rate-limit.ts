@@ -21,7 +21,9 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** True when `key` may sign or hash for a request to `host` (a URL hostname). */
 export function usableKey(key: string | undefined, host: string): key is string {
   if (typeof key !== "string" || key.length < MIN_KEY_LENGTH) return false;
-  return key !== DEV_PLACEHOLDER_KEY || LOCAL_HOSTS.has(host);
+  // Any key containing the placeholder's words, with or without surrounding whitespace or other
+  // padding, is the public placeholder: accepted only for requests to this machine.
+  return !key.includes("not-a-secret") || LOCAL_HOSTS.has(host);
 }
 
 /**

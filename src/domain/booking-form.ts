@@ -27,17 +27,29 @@ export type BookerResult =
   | { ok: false; errors: BookerErrors }
   | { ok: false; honeypot: true };
 
-/** NFC-normalizes (so one letter is stored one way), collapses runs of whitespace and trims. */
+/**
+ * NFC-normalizes (so one letter is stored one way), removes soft hyphens (U+00AD, an invisible
+ * line-break hint with no meaning in a stored name), collapses runs of whitespace and trims.
+ */
 function clean(s: string): string {
-  return s.normalize("NFC").replace(/\s+/g, " ").trim();
+  return s
+    .normalize("NFC")
+    .replace(/\u00AD/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
- * Control and format characters (Unicode Cc and Cf): bidi overrides, zero-width characters and
- * the like, which can disguise a name in an email or the trainer's list (WP7 security review L4).
- * Whitespace is already collapsed to spaces by clean().
+ * Characters that can disguise a name in an email or the trainer's list (WP7 security review L4):
+ * controls (Cc), bidi marks and overrides (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069),
+ * and the zero-width space, word joiner and byte-order mark (U+200B, U+2060, U+FEFF).
+ * Zero-width non-joiner and joiner (U+200C, U+200D) are allowed: Persian and Indic names are typed
+ * with them ("علی‌رضا"), and so are emoji sequences. Whitespace is already collapsed by clean().
  */
-const HIDDEN = /[\p{Cc}\p{Cf}]/u;
+const HIDDEN = /[\p{Cc}\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/u;
+
+/** In an email address no format character (Cf) at all is legitimate, ZWNJ and ZWJ included. */
+const EMAIL_HIDDEN = /[\p{Cc}\p{Cf}]/u;
 
 /**
  * One @, a dot in the domain, and none of < > " ( ) , ; : [ ] \ or whitespace anywhere, and no
@@ -51,7 +63,7 @@ function emailOk(email: string): boolean {
     email.length <= EMAIL_MAX &&
     EMAIL.test(email) &&
     !email.includes("..") &&
-    !HIDDEN.test(email) &&
+    !EMAIL_HIDDEN.test(email) &&
     !/^\.|\.@|@\.|\.$/.test(email)
   );
 }

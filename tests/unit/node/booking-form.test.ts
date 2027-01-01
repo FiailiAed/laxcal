@@ -80,8 +80,36 @@ describe("WP7 security review L4", () => {
     ]);
   });
 
-  it("control and format characters are refused in names (bidi, zero-width, controls)", () => {
-    for (const bad of ["Pat\u202Eevil", "Pat\u200B", "\u2066Pat\u2069", "Pa\u0007t", "Pat\u00AD"]) {
+  it("names typed with ZWNJ or ZWJ are accepted (review M1)", () => {
+    const names = [
+      "علی\u200Cرضا", // Persian, with a zero-width non-joiner
+      "क्\u200Dष", // Devanagari conjunct with a zero-width joiner
+      "Sam \u{1F468}\u200D\u{1F469}\u200D\u{1F467}", // emoji ZWJ sequence
+    ];
+    for (const name of names) {
+      const r = checkBooker({ ...good, name, athlete: name });
+      expect(r.ok, JSON.stringify(name)).toBe(true);
+      expect(r.ok && r.value.name).toBe(name.normalize("NFC"));
+    }
+  });
+
+  it("a soft hyphen is removed, not refused", () => {
+    const r = checkBooker({ ...good, name: "Chris\u00ADtopher", athlete: "Ma\u00ADx" });
+    expect(r.ok && [r.value.name, r.value.athlete]).toEqual(["Christopher", "Max"]);
+  });
+
+  it("controls, bidi marks and zero-width spaces are refused in names", () => {
+    for (const bad of [
+      "Pat\u202Eevil",
+      "Pat\u200B",
+      "\u2066Pat\u2069",
+      "Pa\u0007t",
+      "Pa\u0000t",
+      "Pat\u200E",
+      "Pat\u200F",
+      "Pat\u202A",
+      "Pa\u2060t",
+    ]) {
       expect(checkBooker({ ...good, name: bad }), JSON.stringify(bad)).toEqual({
         ok: false,
         errors: { name: "Remove the hidden or control characters." },

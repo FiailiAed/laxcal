@@ -2,8 +2,11 @@
 // Check 4, released migrations (WP7 review S-A): a migration that is already on main has been, or
 // will be, applied to staging and production. Editing or deleting it would leave those databases
 // out of step with the file, so it must never change; a fix is a new migration (DM6). New files
-// are fine. Git decides: the files under the migrations folder that differ from the merge base
-// with the base branch, committed or not. Renames count as a delete plus an add.
+// are fine, but only after the last migration on the base branch: staging applies migrations in
+// name order, so an earlier name would run out of order. Git decides: the files under the
+// migrations folder that differ from the merge base with the base branch, committed or not.
+// Every change other than an add fails: modified, deleted, type changed (a file replaced by a
+// symlink), and renames (a delete plus an add).
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -11,14 +14,32 @@ import { relative, resolve } from "node:path";
 const git = (cwd: string, args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-/** The problems in `git diff --name-status` output: every modified (M) or deleted (D) file. */
-export function releasedProblems(nameStatus: string): string[] {
+const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/**
+ * The problems in `git diff --name-status --no-renames` output. `baseFiles` are the migration
+ * files on the base branch. Every status except A (added) fails; an added .sql file fails when
+ * its name sorts before the last .sql file on the base branch.
+ */
+export function releasedProblems(nameStatus: string, baseFiles: readonly string[] = []): string[] {
+  const last = baseFiles
+    .map(basename)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()
+    .at(-1);
   const problems: string[] = [];
   for (const line of nameStatus.split("\n")) {
+    if (line.trim() === "") continue;
     const [status = "", ...paths] = line.trim().split(/\t+/);
     const path = paths.join(" ");
     if (status === "M") problems.push(`${path}: changes a migration that is already on main`);
-    if (status === "D") problems.push(`${path}: deletes a migration that is already on main`);
+    else if (status === "D") problems.push(`${path}: deletes a migration that is already on main`);
+    else if (status !== "A")
+      problems.push(`${path}: ${status} change to a migration that is already on main`);
+    else if (path.endsWith(".sql") && last !== undefined && basename(path) < last)
+      problems.push(
+        `${path}: a new migration must sort after ${last}, the last one on main (staging applies them in name order)`,
+      );
   }
   return problems;
 }
@@ -57,14 +78,10 @@ export function checkReleased(dir: string, baseRef = "origin/main"): ReleasedChe
       `released-migration check: no merge base with ${baseRef} (fetch it; CI needs fetch-depth: 0)`,
     );
   }
-  const out = git(root, [
-    "diff",
-    "--no-renames",
-    "--name-status",
-    "--diff-filter=MD",
-    base,
-    "--",
-    rel,
-  ]);
-  return { ran: true, base, problems: releasedProblems(out) };
+  // No --diff-filter: every status is read, and only A passes (releasedProblems).
+  const out = git(root, ["diff", "--no-renames", "--name-status", base, "--", rel]);
+  const baseFiles = git(root, ["ls-tree", "--name-only", base, "--", `${rel}/`])
+    .split("\n")
+    .filter(Boolean);
+  return { ran: true, base, problems: releasedProblems(out, baseFiles) };
 }
