@@ -35,3 +35,4 @@ WP0 status on this date: H0.3 done (verified by the Director). H0.1, H0.2 and H0
 | ID | Decision | Reason |
 | --- | --- | --- |
 | D24 | Judge C1 at Brotli quality 4. Colin: "Judge at Brotli q4" | Staging measurement at G1: Cloudflare's Brotli matches CI q4 to within 1 byte; q11 undercounted real bytes by 22% to 37% |
+| D25 | WP4's security review ran on claude-opus-5-5, not claude-fable-5-2. Colin: "Use Opus instead" | Fable was out of usage credits. The Opus session was fresh and separate from the Review agent |
