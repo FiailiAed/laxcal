@@ -1,17 +1,18 @@
 // Copyright 1822 LACROSSE LLC
 // /app routes (PLAN 9.1, trainer). Every one needs a session (AC-4.5).
-import { type Context, Hono, type MiddlewareHandler } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { newId } from "../../db/ids.ts";
 import { createOrganizationWithOwner } from "../../db/organizations.ts";
 import { listMembershipsForUser } from "../../db/users.ts";
 import { checkName, checkSlug, checkTimeZone, clipForEcho } from "../../domain/org-setup.ts";
 import type { AppDeps, AppEnv } from "../../platform/context.ts";
 import { database } from "../../platform/database.ts";
-import { csrfValid, loadSession, type Session } from "../../platform/session.ts";
+import { csrfValid, loadSession } from "../../platform/session.ts";
 import { appHomePage } from "../../views/pages/app-home.tsx";
 import { appStartPage, type StartErrors, type StartValues } from "../../views/pages/app-start.tsx";
-
-type Ctx = Context<AppEnv>;
+import { hourRoutes } from "./hours.ts";
+import { sessionRoutes } from "./sessions.ts";
+import { field, html, session, timedDb } from "./shared.ts";
 
 /** True for `/app` and everything under it, including paths no route matches. */
 export function isAppPath(path: string): boolean {
@@ -39,36 +40,10 @@ export function appGuard(deps: AppDeps): MiddlewareHandler<AppEnv> {
   };
 }
 
-function session(c: Ctx): Session {
-  const s = c.get("session");
-  // The guard runs first for every /app path; reaching here without a session is a wiring bug.
-  if (!s) throw new Error("app route without session");
-  return s;
-}
-
-async function timedDb<T>(c: Ctx, work: Promise<T>): Promise<T> {
-  const start = performance.now();
-  try {
-    return await work;
-  } finally {
-    c.set("dbMs", (c.get("dbMs") ?? 0) + performance.now() - start);
-  }
-}
-
-function html(c: Ctx, render: () => string, status: 200 | 400 = 200): Response {
-  const start = performance.now();
-  const body = render();
-  c.set("renderMs", performance.now() - start);
-  return c.html(body, status);
-}
-
-function field(form: Record<string, unknown>, name: string): string {
-  const v = form[name];
-  return typeof v === "string" ? v : "";
-}
-
 export function appRoutes(deps: AppDeps) {
   return new Hono<AppEnv>()
+    .route("/", sessionRoutes(deps))
+    .route("/", hourRoutes(deps))
     .get("/app", async (c) => {
       const s = session(c);
       const orgs = await timedDb(c, listMembershipsForUser(s.userId, database(c.env)));

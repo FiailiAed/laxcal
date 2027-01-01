@@ -96,7 +96,7 @@ describe("AC-3.4: budget fixtures", () => {
     expect(o.cancelCutoffHours).toBe(168);
     const st = await getSessionTypeBySlug(o.id, "fx-session-00", db);
     expect(st?.priceCents).toBe(100000);
-    expect(st?.locationAddress).toHaveLength(160);
+    expect(st?.locationAddress).toHaveLength(200);
   });
 
   it("GET /b/{token}: a confirmed booking found by the SHA-256 of its token", async () => {

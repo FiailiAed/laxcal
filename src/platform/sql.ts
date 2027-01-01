@@ -17,7 +17,7 @@ export interface SqlStatement {
 export interface Sql {
   prepare(query: string): SqlStatement;
   /** D1 runs a batch as one transaction: a failing statement rolls back the whole batch. */
-  batch(statements: SqlStatement[]): Promise<{ meta: { changes: number } }[]>;
+  batch(statements: SqlStatement[]): Promise<{ results?: unknown[]; meta: { changes: number } }[]>;
 }
 
 declare const DB_HANDLE: unique symbol;

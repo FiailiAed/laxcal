@@ -8,6 +8,7 @@ export const UNSCOPED = [
   "createUser", // sign-in: a user exists before any organization
   "upsertUserByGoogleSub", // sign-in: Google's sub names the user before any organization
   "listMembershipsForUser", // sign-in: lists the organizations a user may act for
+  "getTrainerOrg", // /app pages: finds the signed-in user's organization
 ] as const;
 
 export type Role = "owner" | "trainer";
@@ -27,6 +28,9 @@ const queries = {
   membershipsForUser: `SELECT m.org_id AS orgId, o.slug, o.name, m.role
     FROM memberships m JOIN organizations o ON o.id = m.org_id
     WHERE m.user_id = ? ORDER BY o.name, o.id`,
+  trainerOrg: `SELECT o.id, o.tz, o.stripe_charges_enabled AS chargesEnabled
+    FROM memberships m JOIN organizations o ON o.id = m.org_id
+    WHERE m.user_id = ? ORDER BY o.name, o.id LIMIT 1`,
   membership: `SELECT role FROM memberships WHERE org_id = ? AND user_id = ?`,
   members: `SELECT u.id AS userId, u.email, u.name, m.role
     FROM memberships m JOIN users u ON u.id = m.user_id
@@ -67,6 +71,13 @@ export async function upsertUserByGoogleSub(
 export async function listMembershipsForUser(userId: string, db: Db): Promise<UserMembership[]> {
   return (await unwrap(db).prepare(queries.membershipsForUser).bind(userId).all<UserMembership>())
     .results;
+}
+
+export type TrainerOrg = { id: string; tz: string; chargesEnabled: number };
+
+/** The organization /app works in: the user's first membership, in the same order as /app. */
+export function getTrainerOrg(userId: string, db: Db): Promise<TrainerOrg | null> {
+  return unwrap(db).prepare(queries.trainerOrg).bind(userId).first<TrainerOrg>();
 }
 
 /** The user's role in the organization, or null when not a member. */

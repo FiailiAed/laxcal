@@ -16,7 +16,7 @@ import * as sessionTypes from "../../../src/db/session-types.ts";
 import * as sessions from "../../../src/db/sessions.ts";
 import * as users from "../../../src/db/users.ts";
 import { database } from "../../../src/platform/database.ts";
-import { DAY, FIXTURE_NOW, seed } from "../../fixtures/db/core.ts";
+import { DAY, FIXTURE_NOW, fid, seed } from "../../fixtures/db/core.ts";
 import { isolationFixture, SESSION_SLUG, SHARED_TRAINER } from "../../fixtures/db/isolation.ts";
 import { rawSql } from "../../fixtures/db/raw.ts";
 
@@ -27,6 +27,7 @@ const FROM = FIXTURE_NOW;
 const TO = FIXTURE_NOW + 7 * DAY;
 const PAGE = { limit: 20, offset: 0 };
 let n = 0;
+const isoId = (k: "a" | "b", what: string) => fid(`iso:${k}:${what}`);
 const nid = () => `isotest${n++}`;
 
 beforeAll(async () => {
@@ -147,6 +148,169 @@ const CASES: Record<string, Case> = {
     cross: async () =>
       (await availability.createOverride(a.orgId, b.ownerId, override(), db)) || null,
   },
+  "sessionTypes.updateLocation": {
+    own: async () =>
+      (await sessionTypes.updateLocation(
+        a.orgId,
+        a.locationId,
+        { name: `Iso a field`, address: null },
+        db,
+      )) || null,
+    cross: async () =>
+      (await sessionTypes.updateLocation(
+        a.orgId,
+        b.locationId,
+        { name: "taken over", address: null },
+        db,
+      )) || null,
+  },
+  "sessionTypes.deleteLocation": {
+    own: async () => {
+      const id = nid();
+      await sessionTypes.createLocation(
+        a.orgId,
+        { id, name: "Spare", address: null, createdAt: NOW },
+        db,
+      );
+      return (await sessionTypes.deleteLocation(a.orgId, id, db)) || null;
+    },
+    cross: async () => (await sessionTypes.deleteLocation(a.orgId, b.locationId, db)) || null,
+  },
+  "sessionTypes.listLocationUsers": {
+    own: () => sessionTypes.listLocationUsers(a.orgId, a.locationId, db),
+    cross: () => sessionTypes.listLocationUsers(a.orgId, b.locationId, db),
+  },
+  "sessionTypes.getSessionsPage": {
+    own: async () =>
+      (await sessionTypes.getSessionsPage(a.orgId, a.ownerId, PAGE, db)).sessionTypes,
+    // A's org with B's trainer: no session types.
+    cross: async () =>
+      (await sessionTypes.getSessionsPage(a.orgId, b.ownerId, PAGE, db)).sessionTypes,
+  },
+  "sessionTypes.getSessionTypeForEdit": {
+    own: async () =>
+      (await sessionTypes.getSessionTypeForEdit(a.orgId, a.ownerId, a.sessionTypeId, db))
+        .sessionType,
+    cross: async () =>
+      (await sessionTypes.getSessionTypeForEdit(a.orgId, a.ownerId, b.sessionTypeId, db))
+        .sessionType,
+  },
+  "sessionTypes.updateSessionType": {
+    own: async () =>
+      (await sessionTypes.updateSessionType(
+        a.orgId,
+        a.ownerId,
+        a.sessionTypeId,
+        { ...newSessionType(a.ownerId, a.locationId), slug: SESSION_SLUG, name: "Iso a private" },
+        db,
+      )) || null,
+    cross: async () => {
+      // B's row, B's location on A's row, and a colleague's row in A.
+      const change = (location: string | null) => newSessionType(a.ownerId, location);
+      const theirs = await sessionTypes.updateSessionType(
+        a.orgId,
+        a.ownerId,
+        b.sessionTypeId,
+        change(null),
+        db,
+      );
+      const theirPlace = await sessionTypes.updateSessionType(
+        a.orgId,
+        a.ownerId,
+        a.sessionTypeId,
+        change(b.locationId),
+        db,
+      );
+      const colleague = await sessionTypes.updateSessionType(
+        a.orgId,
+        a.ownerId,
+        a.sharedSessionTypeId,
+        change(null),
+        db,
+      );
+      return theirs || theirPlace || colleague || null;
+    },
+  },
+  "sessionTypes.setSessionTypeActive": {
+    own: async () =>
+      (await sessionTypes.setSessionTypeActive(a.orgId, a.ownerId, a.sessionTypeId, 1, db)) || null,
+    cross: async () =>
+      (await sessionTypes.setSessionTypeActive(a.orgId, a.ownerId, b.sessionTypeId, 0, db)) || null,
+  },
+  "availability.getHoursPage": {
+    own: () => availability.getHoursPage(a.orgId, a.ownerId, "2030-01-01", "2030-01-01", PAGE, db),
+    cross: async () => {
+      const got = await availability.getHoursPage(
+        a.orgId,
+        b.ownerId,
+        "2030-01-01",
+        "2030-01-01",
+        PAGE,
+        db,
+      );
+      return [...got.rules, ...got.overrides];
+    },
+  },
+  "availability.getRule": {
+    own: () => availability.getRule(a.orgId, a.ownerId, isoId("a", "rule"), db),
+    cross: () => availability.getRule(a.orgId, a.ownerId, isoId("b", "rule"), db),
+  },
+  "availability.getOverride": {
+    own: () => availability.getOverride(a.orgId, a.ownerId, isoId("a", "ovr"), db),
+    cross: () => availability.getOverride(a.orgId, a.ownerId, isoId("b", "ovr"), db),
+  },
+  "availability.updateRule": {
+    own: async () => {
+      const r = rule();
+      await availability.createRule(a.orgId, a.ownerId, r, db);
+      return (await availability.updateRule(a.orgId, a.ownerId, r, db)) || null;
+    },
+    cross: async () => {
+      const theirs = { ...rule(), id: isoId("b", "rule") };
+      const x = await availability.updateRule(a.orgId, a.ownerId, theirs, db);
+      const y = await availability.updateRule(a.orgId, b.ownerId, theirs, db);
+      return x || y || null;
+    },
+  },
+  "availability.endRule": {
+    own: async () => {
+      const r = rule();
+      await availability.createRule(a.orgId, a.ownerId, r, db);
+      return (await availability.endRule(a.orgId, a.ownerId, r.id, "2030-01-06", db)) || null;
+    },
+    cross: async () => {
+      const id = isoId("b", "rule");
+      const x = await availability.endRule(a.orgId, a.ownerId, id, "2030-01-06", db);
+      const y = await availability.endRule(a.orgId, b.ownerId, id, "2030-01-06", db);
+      return x || y || null;
+    },
+  },
+  "availability.updateOverride": {
+    own: async () => {
+      const o = override();
+      await availability.createOverride(a.orgId, a.ownerId, o, db);
+      return (await availability.updateOverride(a.orgId, a.ownerId, o, db)) || null;
+    },
+    cross: async () => {
+      const theirs = { ...override(), id: isoId("b", "ovr") };
+      const x = await availability.updateOverride(a.orgId, a.ownerId, theirs, db);
+      const y = await availability.updateOverride(a.orgId, b.ownerId, theirs, db);
+      return x || y || null;
+    },
+  },
+  "availability.deleteOverride": {
+    own: async () => {
+      const o = override();
+      await availability.createOverride(a.orgId, a.ownerId, o, db);
+      return (await availability.deleteOverride(a.orgId, a.ownerId, o.id, db)) || null;
+    },
+    cross: async () => {
+      const id = isoId("b", "ovr");
+      const x = await availability.deleteOverride(a.orgId, a.ownerId, id, db);
+      const y = await availability.deleteOverride(a.orgId, b.ownerId, id, db);
+      return x || y || null;
+    },
+  },
   "occurrences.listOccurrenceSeats": {
     own: () => occurrences.listOccurrenceSeats(a.orgId, a.sessionTypeId, FROM, TO, NOW, db),
     cross: () => occurrences.listOccurrenceSeats(a.orgId, b.sessionTypeId, FROM, TO, NOW, db),
@@ -265,6 +429,26 @@ describe("AC-3.3: org A never sees org B", () => {
       expect(isEmpty(await c.cross())).toBe(true);
     },
   );
+
+  it("org B's rows are unchanged after every cross-organization write above", async () => {
+    // Runs after the cases: cross calls include every update, end and delete with B's ids.
+    const row = (sql: string, id: string) => rawSql.prepare(sql).bind(id).first();
+    expect(await row("SELECT name FROM locations WHERE id = ?", b.locationId)).toEqual({
+      name: "Iso b field",
+    });
+    expect(
+      await row("SELECT name, active FROM session_types WHERE id = ?", b.sessionTypeId),
+    ).toEqual({ name: `Iso b ${SESSION_SLUG}`, active: 1 });
+    expect(
+      await row(
+        "SELECT weekday, start_local, valid_to FROM availability_rules WHERE id = ?",
+        isoId("b", "rule"),
+      ),
+    ).toEqual({ weekday: 1, start_local: "09:00", valid_to: null });
+    expect(
+      await row("SELECT kind FROM availability_overrides WHERE id = ?", isoId("b", "ovr")),
+    ).toEqual({ kind: "closed" });
+  });
 
   it("the shared trainer's bookings stay in their own organization", async () => {
     const weekA = await bookings.listWeekBookings(a.orgId, SHARED_TRAINER, FROM, TO, NOW, db);

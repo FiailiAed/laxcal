@@ -16,7 +16,111 @@ const CSRF = "A".repeat(43);
 async function renders(): Promise<Record<string, string>> {
   const { appStartPage } = await import("../../../src/views/pages/app-start.tsx");
   const { appHomePage } = await import("../../../src/views/pages/app-home.tsx");
+  const { appSessionsPage } = await import("../../../src/views/pages/app-sessions.tsx");
+  const { appSessionEditPage } = await import("../../../src/views/pages/app-session-edit.tsx");
+  const { appLocationEditPage } = await import("../../../src/views/pages/app-location-edit.tsx");
+  const { appHoursPage } = await import("../../../src/views/pages/app-hours.tsx");
+  const { appRuleEditPage } = await import("../../../src/views/pages/app-rule-edit.tsx");
+  const { appOverrideEditPage } = await import("../../../src/views/pages/app-override-edit.tsx");
+  const { PAID_REASON } = await import("../../../src/domain/session-setup.ts");
+  // One row of each list, both pagers, and a rejected form with errors.
+  const locations = [{ id: "loc1", name: "North field" }];
+  const pageTwo = { page: 2, hasNext: true, href: (p: number) => `/app/x?page=${p}` };
+  const bad = (values: Record<string, string>) => ({
+    values,
+    errors: Object.fromEntries(Object.keys(values).map((k) => [k, "Check this."])),
+  });
+  const session = bad({
+    name: "",
+    slug: "-",
+    minutes: "1",
+    price: "x",
+    capacity: "0",
+    location_id: "",
+    buffer_before_min: "1",
+    buffer_after_min: "1",
+    min_notice_hours: "x",
+    max_days_ahead: "0",
+  });
+  const rule = bad({ weekday: "1", start: "", end: "", tz: "x", valid_from: "", valid_to: "" });
+  const override = bad({ date: "", start: "", end: "", kind: "open" });
   return {
+    "app-sessions.html": appSessionsPage(NONCE, {
+      csrf: CSRF,
+      sessionTypes: [
+        {
+          id: "st1",
+          name: "N".repeat(80),
+          minutes: 60,
+          priceCents: 2500,
+          capacity: 1,
+          locationName: "North field",
+          active: 0,
+        },
+      ],
+      sessionPages: pageTwo,
+      locations,
+      listedLocations: locations,
+      locationPages: pageTwo,
+      sessionForm: session,
+    }),
+    "app-session-edit.html": appSessionEditPage(NONCE, {
+      csrf: CSRF,
+      id: "st1",
+      active: 0,
+      blocked: PAID_REASON,
+      form: session,
+      rejected: true,
+      locations,
+    }),
+    "app-location-edit.html": appLocationEditPage(NONCE, {
+      csrf: CSRF,
+      id: "loc1",
+      form: bad({ name: "", address: "x" }),
+      rejected: true,
+    }),
+    "app-hours.html": appHoursPage(NONCE, {
+      csrf: CSRF,
+      rules: [
+        {
+          id: "r1",
+          weekday: 1,
+          startLocal: "16:00",
+          endLocal: "20:00",
+          zone: "ET",
+          validFrom: "2030-01-01",
+          validTo: "2030-12-31",
+        },
+      ],
+      rulePages: pageTwo,
+      overrides: [
+        {
+          id: "o1",
+          localDate: "2030-01-08",
+          startLocal: "09:00",
+          endLocal: "12:00",
+          zone: "EST",
+          kind: "closed",
+        },
+      ],
+      overridePages: pageTwo,
+      tz: "America/New_York",
+      ruleForm: rule,
+    }),
+    "app-rule-edit.html": appRuleEditPage(NONCE, {
+      csrf: CSRF,
+      id: "r1",
+      zone: "ET",
+      form: rule,
+      rejected: true,
+    }),
+    "app-override-edit.html": appOverrideEditPage(NONCE, {
+      csrf: CSRF,
+      id: "o1",
+      zone: "EST",
+      form: override,
+      rejected: true,
+    }),
     "app-start.html": appStartPage(NONCE, CSRF),
     "app-start-errors.html": appStartPage(
       NONCE,

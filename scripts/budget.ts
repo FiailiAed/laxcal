@@ -4,6 +4,7 @@
 // Needs a running `wrangler dev` at BASE_URL (default http://localhost:8787).
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { LISTS_SESSION } from "../tests/fixtures/db/budget.ts";
 import { evaluate, formatTable, measure, type Row } from "./lib/budget-core.ts";
 import { pages } from "./pages.ts";
 
@@ -25,10 +26,18 @@ async function main(): Promise<number> {
     return 0;
   }
   const rows: Row[] = [];
+  const applied = new Set<string>();
   for (const p of pages) {
-    if (p.fixtureSql) applyFixture(p.fixtureSql);
-    const res = await fetch(base + p.path);
-    if (!res.ok) throw new Error(`${p.path} returned ${res.status}`);
+    if (p.fixtureSql && !applied.has(p.fixtureSql)) {
+      applyFixture(p.fixtureSql);
+      applied.add(p.fixtureSql);
+    }
+    const headers: Record<string, string> = p.signedIn
+      ? { cookie: `__Host-laxcal_session=${LISTS_SESSION}` }
+      : {};
+    // A redirect must fail: following it to /login would measure the wrong page.
+    const res = await fetch(base + p.path, { headers, redirect: "manual" });
+    if (res.status !== 200) throw new Error(`${p.path} returned ${res.status}`);
     rows.push({ name: p.name, path: p.path, ...measure(await res.text()) });
   }
   let mainRows: Row[] = [];

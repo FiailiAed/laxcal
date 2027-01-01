@@ -6,7 +6,7 @@ INSERT INTO users (id, google_sub, email, name, created_at) VALUES
 INSERT INTO memberships (org_id, user_id, role, created_at) VALUES
 ('si37wuvblbdt55aqac3l4o3efu', 'lfie6cqkeldc623rtuwjbq3bnu', 'owner', 1891382400);
 INSERT INTO locations (id, org_id, name, address, created_at) VALUES
-('znxdp2rlf5pdgb2jjpgoy3sply', 'si37wuvblbdt55aqac3l4o3efu', 'Fixture Field 00 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture', '100 Fixture Road, Example Town, NJ 08000 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture', 1892246400);
+('znxdp2rlf5pdgb2jjpgoy3sply', 'si37wuvblbdt55aqac3l4o3efu', 'Fixture Field 00 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture', '100 Fixture Road, Example Town, NJ 08000 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixture', 1892246400);
 INSERT INTO session_types (id, org_id, trainer_id, slug, name, minutes, price_cents, currency, capacity, location_id, buffer_before_min, buffer_after_min, min_notice_hours, max_days_ahead, active, created_at) VALUES
 ('ub2r3aofpcki6jb5rqccm7v3ei', 'si37wuvblbdt55aqac3l4o3efu', 'lfie6cqkeldc623rtuwjbq3bnu', 'fx-session-00', 'Fixture Session 00 Fixture Fixture Fixture Fixture Fixture Fixture Fixture Fixtu', 60, 100000, 'usd', 1, 'znxdp2rlf5pdgb2jjpgoy3sply', 0, 0, 0, 60, 1, 1892246400);
 INSERT INTO occurrences (id, session_type_id, trainer_id, start_at, end_at, capacity, created_at) VALUES

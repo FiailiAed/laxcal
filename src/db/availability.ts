@@ -36,6 +36,14 @@ export type OwnBusyBlock = BusyInterval & { id: string; title: string | null; is
 
 const MEMBER = "EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = ? AND m.user_id = ?)";
 
+// The same check for statements whose ?1 is the orgId and ?2 the trainer.
+const OWNS = "EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = ?1 AND m.user_id = ?2)";
+
+const RULE_COLUMNS = `id, weekday, start_local AS startLocal, end_local AS endLocal, tz,
+  valid_from AS validFrom, valid_to AS validTo`;
+const OVERRIDE_COLUMNS = `id, local_date AS localDate, start_local AS startLocal,
+  end_local AS endLocal, kind`;
+
 // Busy blocks overlapping [from, to) on the trainer's conflict calendars. The index search is on
 // end_at > from, so it reads only blocks that have not ended; sync keeps those to about 60 days.
 const BUSY_FROM = `FROM calendar_connections cc
@@ -67,7 +75,122 @@ const queries = {
     end_local, kind, created_at)
     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS
       (SELECT 1 FROM memberships m WHERE m.org_id = ?8 AND m.user_id = ?2)`,
+  currentRules: `SELECT ${RULE_COLUMNS} FROM availability_rules r
+    WHERE ${MEMBER} AND r.trainer_id = ? AND (r.valid_to IS NULL OR r.valid_to >= ?)
+    ORDER BY r.weekday, r.start_local, r.id`,
+  upcomingOverrides: `SELECT ${OVERRIDE_COLUMNS} FROM availability_overrides o
+    WHERE ${MEMBER} AND o.trainer_id = ? AND o.local_date >= ?
+    ORDER BY o.local_date, o.start_local, o.id LIMIT ? OFFSET ?`,
+  rule: `SELECT ${RULE_COLUMNS} FROM availability_rules r
+    WHERE r.id = ?3 AND r.trainer_id = ?2 AND ${OWNS}`,
+  override: `SELECT ${OVERRIDE_COLUMNS} FROM availability_overrides o
+    WHERE o.id = ?3 AND o.trainer_id = ?2 AND ${OWNS}`,
+  updateRule: `UPDATE availability_rules SET weekday = ?4, start_local = ?5, end_local = ?6,
+    tz = ?7, valid_from = ?8, valid_to = ?9
+    WHERE id = ?3 AND trainer_id = ?2 AND ${OWNS}`,
+  // ?4 is the new last day. A rule that had not started is pulled back to it as well, because the
+  // table requires valid_from <= valid_to; an earlier last day is kept.
+  endRule: `UPDATE availability_rules SET
+    valid_to = CASE WHEN valid_to < ?4 THEN valid_to ELSE ?4 END,
+    valid_from = CASE WHEN valid_from > ?4 THEN ?4 ELSE valid_from END
+    WHERE id = ?3 AND trainer_id = ?2 AND ${OWNS}`,
+  updateOverride: `UPDATE availability_overrides SET local_date = ?4, start_local = ?5,
+    end_local = ?6, kind = ?7 WHERE id = ?3 AND trainer_id = ?2 AND ${OWNS}`,
+  deleteOverride: `DELETE FROM availability_overrides
+    WHERE id = ?3 AND trainer_id = ?2 AND ${OWNS}`,
 } as const;
+
+/**
+ * GET /app/hours in one round trip (C3): rules whose last day is `minRuleDate` or later (or open),
+ * and one slice of the overrides from `fromDate` on.
+ */
+export async function getHoursPage(
+  orgId: string,
+  trainerId: string,
+  minRuleDate: string,
+  fromDate: string,
+  page: { limit: number; offset: number },
+  db: Db,
+): Promise<{ rules: Rule[]; overrides: Override[] }> {
+  const sql = unwrap(db);
+  const [rules, overrides] = await sql.batch([
+    sql.prepare(queries.currentRules).bind(orgId, trainerId, trainerId, minRuleDate),
+    sql
+      .prepare(queries.upcomingOverrides)
+      .bind(orgId, trainerId, trainerId, fromDate, page.limit, page.offset),
+  ]);
+  return {
+    rules: (rules?.results ?? []) as Rule[],
+    overrides: (overrides?.results ?? []) as Override[],
+  };
+}
+
+export function getRule(
+  orgId: string,
+  trainerId: string,
+  id: string,
+  db: Db,
+): Promise<Rule | null> {
+  return unwrap(db).prepare(queries.rule).bind(orgId, trainerId, id).first<Rule>();
+}
+
+export function getOverride(
+  orgId: string,
+  trainerId: string,
+  id: string,
+  db: Db,
+): Promise<Override | null> {
+  return unwrap(db).prepare(queries.override).bind(orgId, trainerId, id).first<Override>();
+}
+
+/** Returns false and writes nothing when the rule is not this member's. */
+export async function updateRule(
+  orgId: string,
+  trainerId: string,
+  r: Rule,
+  db: Db,
+): Promise<boolean> {
+  const res = await unwrap(db)
+    .prepare(queries.updateRule)
+    .bind(orgId, trainerId, r.id, r.weekday, r.startLocal, r.endLocal, r.tz, r.validFrom, r.validTo)
+    .run();
+  return res.meta.changes === 1;
+}
+
+/** Deactivates a rule: `lastDay` becomes its last day, and the row is kept. */
+export async function endRule(
+  orgId: string,
+  trainerId: string,
+  id: string,
+  lastDay: string,
+  db: Db,
+): Promise<boolean> {
+  const res = await unwrap(db).prepare(queries.endRule).bind(orgId, trainerId, id, lastDay).run();
+  return res.meta.changes === 1;
+}
+
+export async function updateOverride(
+  orgId: string,
+  trainerId: string,
+  o: Override,
+  db: Db,
+): Promise<boolean> {
+  const res = await unwrap(db)
+    .prepare(queries.updateOverride)
+    .bind(orgId, trainerId, o.id, o.localDate, o.startLocal, o.endLocal, o.kind)
+    .run();
+  return res.meta.changes === 1;
+}
+
+export async function deleteOverride(
+  orgId: string,
+  trainerId: string,
+  id: string,
+  db: Db,
+): Promise<boolean> {
+  const res = await unwrap(db).prepare(queries.deleteOverride).bind(orgId, trainerId, id).run();
+  return res.meta.changes === 1;
+}
 
 export async function listRules(orgId: string, trainerId: string, db: Db): Promise<Rule[]> {
   return (await unwrap(db).prepare(queries.rules).bind(orgId, trainerId, trainerId).all<Rule>())

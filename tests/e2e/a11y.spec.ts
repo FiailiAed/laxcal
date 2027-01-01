@@ -24,7 +24,8 @@ test("axe self-test: clean document has no findings", async ({ page }) => {
   expect(blocking(r.violations)).toEqual([]);
 });
 
-for (const p of pages) {
+// Signed-in pages would redirect to /login here; they are checked from their HTML below.
+for (const p of pages.filter((q) => !q.signedIn)) {
   test(`axe: ${p.name}`, async ({ page }) => {
     await page.goto(p.path);
     const r = await new AxeBuilder({ page }).analyze();
