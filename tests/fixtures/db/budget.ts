@@ -241,7 +241,10 @@ export function bookPageFixture(): Fixture {
     rows: {
       ...b.rows,
       locations: [location(key, b.orgId, 0)],
-      session_types: [sessionType(key, b, 0, { max_days_ahead: RENDER_HORIZON_DAYS })],
+      // Free: until WP11 only a free session type shows the booking form (WP7 review S6).
+      session_types: [
+        sessionType(key, b, 0, { max_days_ahead: RENDER_HORIZON_DAYS, price_cents: 0 }),
+      ],
       availability_rules: fullWeekRules(key, b.trainerId),
     },
   };

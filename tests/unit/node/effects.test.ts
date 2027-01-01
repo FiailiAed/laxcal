@@ -1,39 +1,59 @@
 // Copyright 1822 LACROSSE LLC
-// AC-7.3 S2: the effects runner runs each effect once per booking ID plus effect name. Fakes that
-// record calls stand in for the providers and the D1 ledger (tests/unit/worker/booking-effects
-// repeats the idempotency proof with the real D1 ledger).
+// AC-7.3 S2 and the review's S3: the effects runner carries out each owed effect once, in order,
+// keyed by booking ID plus effect name. A fake ledger with the same rules as booking_effects
+// stands in for D1 (tests/unit/worker/claims.test.ts repeats the proofs on the real D1 ledger).
 import { describe, expect, it } from "vitest";
 import { type Effect, transition } from "../../../src/domain/booking-states.ts";
 import {
   type EffectHandlers,
   type EffectLedger,
-  runEffects,
+  type OwedEffect,
+  owe,
+  runOwed,
   WP7_HANDLERS,
 } from "../../../src/domain/effects.ts";
 
-/** An in-memory ledger with the same rules as booking_effects. */
+const STALE = 300;
+
+/** An in-memory booking_effects: pending -> running -> done, stale running taken over. */
 function fakeLedger() {
-  const rows = new Map<string, "running" | "done">();
+  let now = 0;
+  const rows = new Map<
+    string,
+    { o: OwedEffect; status: "pending" | "running" | "done"; startedAt: number | null }
+  >();
   const k = (id: string, n: string) => `${id}:${n}`;
   const ledger: EffectLedger = {
-    async claim(id, names) {
-      const owned = new Set<string>();
-      for (const n of names) {
-        if (!rows.has(k(id, n))) {
-          rows.set(k(id, n), "running");
-          owned.add(n);
-        }
-      }
-      return owned;
+    async owed(id) {
+      return [...rows.entries()]
+        .filter(([key, r]) => key.startsWith(`${id}:`) && r.status !== "done")
+        .map(([, r]) => r.o);
     },
-    async done(id, names) {
-      for (const n of names) rows.set(k(id, n), "done");
+    async claim(id, name) {
+      const r = rows.get(k(id, name));
+      if (!r) return false;
+      const stale = r.status === "running" && (r.startedAt ?? 0) < now - STALE;
+      if (r.status !== "pending" && !stale) return false;
+      r.status = "running";
+      r.startedAt = now;
+      return true;
     },
-    async release(id, names) {
-      for (const n of names) rows.delete(k(id, n));
+    async done(id, name) {
+      const r = rows.get(k(id, name));
+      if (r?.status === "running") r.status = "done";
+    },
+    async release(id, name) {
+      const r = rows.get(k(id, name));
+      if (r?.status === "running") Object.assign(r, { status: "pending", startedAt: null });
     },
   };
-  return { ledger, rows };
+  /** What confirmHold does in D1: the owed rows, pending, in order. */
+  const write = (id: string, effects: readonly Effect[]) => {
+    for (const o of owe(effects))
+      if (!rows.has(k(id, o.name)))
+        rows.set(k(id, o.name), { o, status: "pending", startedAt: null });
+  };
+  return { ledger, rows, write, setNow: (t: number) => (now = t) };
 }
 
 /** Handlers that record each call; `fail` names effect kinds that throw. */
@@ -49,92 +69,103 @@ function fakeHandlers(fail: Set<string> = new Set()) {
   return { handlers, calls };
 }
 
-const confirmEffects = (() => {
-  const r = transition("held", { type: "free_session" });
+const effectsOf = (r: ReturnType<typeof transition>) => {
   if (!r.ok) throw new Error(r.error);
   return r.effects;
-})();
+};
+const CONFIRM = effectsOf(transition("held", { type: "free_session" }));
+const RESCHEDULE = effectsOf(
+  transition("confirmed", {
+    type: "reschedule_before_cutoff",
+    newStartAt: 900,
+    samePrice: true,
+    seq: 1,
+  }),
+);
 
-describe("S2: runEffects", () => {
-  it("runs each effect once, keyed by booking ID plus effect name", async () => {
-    const { ledger, rows } = fakeLedger();
+describe("S2: runOwed", () => {
+  it("runs each owed effect once, in order, keyed by booking ID plus effect name", async () => {
+    const { ledger, rows, write } = fakeLedger();
     const { handlers, calls } = fakeHandlers();
-    const first = await runEffects("bk1", confirmEffects, handlers, ledger);
-    expect(first.ran).toEqual([
-      "write_calendar_event",
-      "send_email:booking_confirmed",
-      "send_email:trainer_new_booking",
-    ]);
+    write("bk1", CONFIRM);
+    const first = await runOwed("bk1", handlers, ledger);
+    expect(first).toEqual({
+      ran: [
+        "write_calendar_event",
+        "send_email:booking_confirmed",
+        "send_email:trainer_new_booking",
+      ],
+      failed: [],
+      left: [],
+    });
     expect(calls.map((c) => c.key)).toEqual([
       "bk1:write_calendar_event",
       "bk1:send_email:booking_confirmed",
       "bk1:send_email:trainer_new_booking",
     ]);
-    expect([...rows.values()]).toEqual(["done", "done", "done"]);
-
-    // The same effects again: nothing acts a second time.
-    const second = await runEffects("bk1", confirmEffects, handlers, ledger);
-    expect(second).toEqual({ ran: [], skipped: first.ran, failed: [] });
+    expect([...rows.values()].map((r) => r.status)).toEqual(["done", "done", "done"]);
+    // Again, and the same transition written again: nothing acts a second time.
+    write("bk1", CONFIRM);
+    expect(await runOwed("bk1", handlers, ledger)).toEqual({ ran: [], failed: [], left: [] });
     expect(calls).toHaveLength(3);
-
-    // Another booking has its own keys.
-    await runEffects("bk2", confirmEffects, handlers, ledger);
-    expect(calls).toHaveLength(6);
   });
 
   it("two runs at once act once", async () => {
-    const { ledger } = fakeLedger();
+    const { ledger, write } = fakeLedger();
     const { handlers, calls } = fakeHandlers();
-    await Promise.all([
-      runEffects("bk3", confirmEffects, handlers, ledger),
-      runEffects("bk3", confirmEffects, handlers, ledger),
-    ]);
+    write("bk2", CONFIRM);
+    await Promise.all([runOwed("bk2", handlers, ledger), runOwed("bk2", handlers, ledger)]);
     expect(calls).toHaveLength(3);
   });
 
-  it("a failed effect and every later one are released unrun, and a retry runs them in order", async () => {
-    const { ledger, rows } = fakeLedger();
+  it("a failed effect goes back to pending and the run stops; a retry runs the rest in order", async () => {
+    const { ledger, rows, write } = fakeLedger();
+    write("bk3", RESCHEDULE);
     const failing = fakeHandlers(new Set(["claim_new_slot"]));
-    const r = transition("confirmed", {
-      type: "reschedule_before_cutoff",
-      newStartAt: 900,
-      samePrice: true,
+    expect(await runOwed("bk3", failing.handlers, ledger)).toEqual({
+      ran: [],
+      failed: ["claim_new_slot#1"],
+      left: ["release_old_slot#1", "update_calendar_event#1", "send_email:rescheduled#1"],
     });
-    if (!r.ok) throw new Error(r.error);
-    const first = await runEffects("bk4", r.effects, failing.handlers, ledger);
-    expect(first.ran).toEqual([]);
-    expect(first.failed).toEqual([
-      "claim_new_slot@900",
-      "release_old_slot@900",
-      "update_calendar_event@900",
-      "send_email:rescheduled",
-    ]);
     // The old slot was never released after the new claim failed.
     expect(failing.calls.map((c) => c.kind)).toEqual(["claim_new_slot"]);
-    expect(rows.size).toBe(0);
-
+    expect([...rows.values()].every((r) => r.status === "pending")).toBe(true);
     const ok = fakeHandlers();
-    const retry = await runEffects("bk4", r.effects, ok.handlers, ledger);
-    expect(retry.ran).toEqual(first.failed);
-    expect(ok.calls.map((c) => c.kind)).toEqual([
-      "claim_new_slot",
-      "release_old_slot",
-      "update_calendar_event",
-      "send_email",
+    expect((await runOwed("bk3", ok.handlers, ledger)).ran).toEqual([
+      "claim_new_slot#1",
+      "release_old_slot#1",
+      "update_calendar_event#1",
+      "send_email:rescheduled#1",
     ]);
   });
 
-  it("does nothing, not even a ledger call, for no effects", async () => {
-    const ledger: EffectLedger = {
-      claim: () => Promise.reject(new Error("no call expected")),
-      done: () => Promise.reject(new Error("no call expected")),
-      release: () => Promise.reject(new Error("no call expected")),
-    };
-    expect(await runEffects("bk5", [], WP7_HANDLERS, ledger)).toEqual({
+  it("S3 crash between claim and done: another run waits, then takes over after 300 s", async () => {
+    const { ledger, rows, write, setNow } = fakeLedger();
+    write("bk4", CONFIRM);
+    setNow(1000);
+    // A run took the first effect and died before marking it done.
+    expect(await ledger.claim("bk4", "write_calendar_event")).toBe(true);
+    const { handlers, calls } = fakeHandlers();
+    setNow(1000 + STALE);
+    // Not stale yet: the retry stops there, so nothing runs out of order.
+    expect(await runOwed("bk4", handlers, ledger)).toEqual({
       ran: [],
-      skipped: [],
       failed: [],
+      left: [
+        "write_calendar_event",
+        "send_email:booking_confirmed",
+        "send_email:trainer_new_booking",
+      ],
     });
+    setNow(1000 + STALE + 1);
+    expect((await runOwed("bk4", handlers, ledger)).ran).toHaveLength(3);
+    expect(calls.map((c) => c.kind)).toEqual(["write_calendar_event", "send_email", "send_email"]);
+    expect([...rows.values()].every((r) => r.status === "done")).toBe(true);
+  });
+
+  it("does nothing for a booking that owes nothing", async () => {
+    const { ledger } = fakeLedger();
+    expect(await runOwed("none", WP7_HANDLERS, ledger)).toEqual({ ran: [], failed: [], left: [] });
   });
 
   it("WP7's handlers do nothing and resolve (WP7 sends nothing outside LAXCAL)", async () => {
@@ -143,16 +174,16 @@ describe("S2: runEffects", () => {
       { kind: "expire_checkout" },
       { kind: "record_payment" },
       { kind: "write_calendar_event" },
-      { kind: "update_calendar_event", startAt: 0 },
+      { kind: "update_calendar_event", startAt: 0, seq: 1 },
       { kind: "delete_calendar_event" },
       { kind: "send_email", template: "booking_confirmed" },
       { kind: "refund", rule: "full" },
-      { kind: "claim_new_slot", startAt: 0 },
-      { kind: "release_old_slot", startAt: 0 },
+      { kind: "claim_new_slot", startAt: 0, seq: 1 },
+      { kind: "release_old_slot", startAt: 0, seq: 1 },
     ];
-    const { ledger } = fakeLedger();
-    const res = await runEffects("bk6", all, WP7_HANDLERS, ledger);
-    expect(res.ran).toHaveLength(all.length);
+    const { ledger, write } = fakeLedger();
+    write("bk6", all);
+    expect((await runOwed("bk6", WP7_HANDLERS, ledger)).ran).toHaveLength(all.length);
     expect(Object.keys(WP7_HANDLERS).sort()).toEqual(all.map((e) => e.kind).sort());
   });
 });

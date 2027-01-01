@@ -83,7 +83,8 @@ export function zoneAt(t: number, tz: string): ZoneAt {
       Number(parts.minute),
       Number(parts.second),
     ) / 1000;
-  return { offset: wall - t, abbr: parts.timeZoneName ?? tz };
+  // timeZoneName is always present: the formatter asks for it.
+  return { offset: wall - t, abbr: String(parts.timeZoneName) };
 }
 
 const pad2 = (n: number) => String(n).padStart(2, "0");

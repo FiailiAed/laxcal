@@ -13,9 +13,10 @@ npm test
 npx wrangler dev
 ```
 
-Then open http://localhost:8787/healthz. New to Cloudflare? Read `docs/cloudflare-primer.md`.
+Before `npx wrangler dev`, copy `.dev.vars.example` to `.dev.vars` (git-ignored): it holds the
+local-only booking keys. Then open http://localhost:8787/healthz. New to Cloudflare? Read `docs/cloudflare-primer.md`.
 
-To sign in locally, create `.dev.vars` (git-ignored) with one line, `GOOGLE_CLIENT_SECRET=` and the
+To sign in locally, add one line to `.dev.vars` (git-ignored), `GOOGLE_CLIENT_SECRET=` and the
 development client's secret, then open http://localhost:8787/login in Chrome or Firefox. Only
 Google test users can sign in. Without the file, sign-in answers "Sign-in is not configured."
 

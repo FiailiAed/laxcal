@@ -32,7 +32,17 @@ export type Event =
   | { type: "booker_cancel_before_cutoff"; refundCents: number }
   | { type: "booker_cancel_after_cutoff" }
   | { type: "trainer_cancel"; paidCents: number }
-  | { type: "reschedule_before_cutoff"; newStartAt: number; samePrice: boolean };
+  | {
+      type: "reschedule_before_cutoff";
+      newStartAt: number;
+      samePrice: boolean;
+      /**
+       * Which reschedule of this booking this is: 1 for the first, then 2, ... (the caller counts
+       * the booking's earlier reschedules). Every effect of a reschedule is keyed by it, so a
+       * booking moved A to B and back to A runs each effect again (S2).
+       */
+      seq: number;
+    };
 
 export type EventType = Event["type"];
 
@@ -57,13 +67,14 @@ export type Effect =
   | { kind: "expire_checkout" }
   | { kind: "record_payment" }
   | { kind: "write_calendar_event" }
-  | { kind: "update_calendar_event"; startAt: number }
+  | { kind: "update_calendar_event"; startAt: number; seq: number }
   | { kind: "delete_calendar_event" }
-  | { kind: "send_email"; template: EmailTemplate }
+  /** `seq` only for an email sent once per reschedule. */
+  | { kind: "send_email"; template: EmailTemplate; seq?: number }
   /** `full`: the whole payment. `policy`: per the booking's policy_snapshot_json (WP12). */
   | { kind: "refund"; rule: "full" | "policy" }
-  | { kind: "claim_new_slot"; startAt: number }
-  | { kind: "release_old_slot"; startAt: number };
+  | { kind: "claim_new_slot"; startAt: number; seq: number }
+  | { kind: "release_old_slot"; startAt: number; seq: number };
 
 export type Transition =
   | { ok: true; state: State; via: State[]; effects: Effect[] }
@@ -71,16 +82,17 @@ export type Transition =
 
 /**
  * The name an effect is keyed by (S2: booking ID plus effect name). Effects that can happen more
- * than once in a booking's life (a reschedule) carry the new start, so each reschedule is its own.
+ * than once in a booking's life (a reschedule) carry the reschedule's sequence number, so every
+ * reschedule has its own keys, even one back to an earlier start.
  */
 export function effectName(e: Effect): string {
   switch (e.kind) {
     case "send_email":
-      return `send_email:${e.template}`;
+      return e.seq === undefined ? `send_email:${e.template}` : `send_email:${e.template}#${e.seq}`;
     case "update_calendar_event":
     case "claim_new_slot":
     case "release_old_slot":
-      return `${e.kind}@${e.startAt}`;
+      return `${e.kind}#${e.seq}`;
     default:
       return e.kind;
   }
@@ -146,13 +158,17 @@ export function transition(state: State, event: Event): Transition {
     case "reschedule_before_cutoff":
       return from("confirmed", () => {
         if (!event.samePrice) return { ok: false, error: "a different price is refused in v1" };
+        if (!(Number.isInteger(event.seq) && event.seq >= 1)) {
+          return { ok: false, error: "a reschedule needs its sequence number (1, 2, ...)" };
+        }
         const at = event.newStartAt;
+        const seq = event.seq;
         // Claim the new slot first, then release the old one (PLAN 8.3).
         return ok("confirmed", [
-          { kind: "claim_new_slot", startAt: at },
-          { kind: "release_old_slot", startAt: at },
-          { kind: "update_calendar_event", startAt: at },
-          email("rescheduled"),
+          { kind: "claim_new_slot", startAt: at, seq },
+          { kind: "release_old_slot", startAt: at, seq },
+          { kind: "update_calendar_event", startAt: at, seq },
+          { kind: "send_email", template: "rescheduled", seq },
         ]);
       });
   }

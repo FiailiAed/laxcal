@@ -358,56 +358,83 @@ const CASES: Record<string, Case> = {
     own: async () => {
       const req = holdRequest(a.sessionTypeId, a.ownerId);
       await claims.holdSlot(a.orgId, req, db);
-      return (await claims.confirmHold(a.orgId, req.bookingId, NOW, db)) || null;
+      return (await claims.confirmHold(a.orgId, req.bookingId, NOW, [], db)) || null;
     },
-    cross: async () => (await claims.confirmHold(a.orgId, isoId("b", "bk-held"), NOW, db)) || null,
+    cross: async () =>
+      (await claims.confirmHold(a.orgId, isoId("b", "bk-held"), NOW, [], db)) || null,
   },
-  "effects.claimEffects": {
-    own: async () => [...(await effects.claimEffects(a.orgId, aBooking, [nid()], NOW, db))],
-    cross: async () => [...(await effects.claimEffects(a.orgId, bBooking, [nid()], NOW, db))],
-  },
-  "effects.finishEffects": {
+  "effects.listOwedEffects": {
     own: async () => {
-      const name = nid();
-      await effects.claimEffects(a.orgId, aBooking, [name], NOW, db);
-      await effects.finishEffects(a.orgId, aBooking, [name], NOW, db);
+      await oweRaw(aBooking);
+      return effects.listOwedEffects(a.orgId, aBooking, db);
+    },
+    cross: async () => {
+      await oweRaw(bBooking);
+      return effects.listOwedEffects(a.orgId, bBooking, db);
+    },
+  },
+  "effects.claimEffect": {
+    own: async () =>
+      (await effects.claimEffect(a.orgId, aBooking, await oweRaw(aBooking), NOW, db)) || null,
+    cross: async () =>
+      (await effects.claimEffect(a.orgId, bBooking, await oweRaw(bBooking), NOW, db)) || null,
+  },
+  "effects.finishEffect": {
+    own: async () => {
+      const name = await oweRaw(aBooking);
+      await effects.claimEffect(a.orgId, aBooking, name, NOW, db);
+      await effects.finishEffect(a.orgId, aBooking, name, NOW, db);
       return (await effects.listEffects(a.orgId, aBooking, db)).filter(
         (e) => e.effect === name && e.status === "done",
       );
     },
     cross: async () => {
-      const name = nid();
-      await effects.claimEffects(b.orgId, bBooking, [name], NOW, db);
-      await effects.finishEffects(a.orgId, bBooking, [name], NOW, db);
+      const name = await oweRaw(bBooking);
+      await effects.claimEffect(b.orgId, bBooking, name, NOW, db);
+      await effects.finishEffect(a.orgId, bBooking, name, NOW, db);
       return (await effects.listEffects(b.orgId, bBooking, db)).filter(
         (e) => e.effect === name && e.status === "done",
       );
     },
   },
-  "effects.releaseEffects": {
+  "effects.releaseEffect": {
     own: async () => {
-      const name = nid();
-      await effects.claimEffects(a.orgId, aBooking, [name], NOW, db);
-      await effects.releaseEffects(a.orgId, aBooking, [name], db);
-      const left = await effects.listEffects(a.orgId, aBooking, db);
-      return left.some((e) => e.effect === name) ? null : "released";
+      const name = await oweRaw(aBooking);
+      await effects.claimEffect(a.orgId, aBooking, name, NOW, db);
+      await effects.releaseEffect(a.orgId, aBooking, name, db);
+      return (await effects.listEffects(a.orgId, aBooking, db)).filter(
+        (e) => e.effect === name && e.status === "pending",
+      );
     },
     cross: async () => {
-      const name = nid();
-      await effects.claimEffects(b.orgId, bBooking, [name], NOW, db);
-      await effects.releaseEffects(a.orgId, bBooking, [name], db);
-      const left = await effects.listEffects(b.orgId, bBooking, db);
-      return left.some((e) => e.effect === name) ? null : "released";
+      const name = await oweRaw(bBooking);
+      await effects.claimEffect(b.orgId, bBooking, name, NOW, db);
+      await effects.releaseEffect(a.orgId, bBooking, name, db);
+      return (await effects.listEffects(b.orgId, bBooking, db)).filter(
+        (e) => e.effect === name && e.status === "pending",
+      );
     },
   },
   "effects.listEffects": {
     own: async () => {
-      await effects.claimEffects(a.orgId, aBooking, [nid()], NOW, db);
+      await oweRaw(aBooking);
       return effects.listEffects(a.orgId, aBooking, db);
     },
     cross: async () => {
-      await effects.claimEffects(b.orgId, bBooking, [nid()], NOW, db);
+      await oweRaw(bBooking);
       return effects.listEffects(a.orgId, bBooking, db);
+    },
+  },
+  "effects.listBookingsOwingEffects": {
+    own: async () => {
+      await oweRaw(aBooking);
+      return effects.listBookingsOwingEffects(a.orgId, NOW, 100, db);
+    },
+    cross: async () => {
+      await oweRaw(bBooking);
+      return (await effects.listBookingsOwingEffects(a.orgId, NOW, 100, db)).filter(
+        (id) => id === bBooking,
+      );
     },
   },
   "bookings.listBookingsPage": {
@@ -421,6 +448,20 @@ const CASES: Record<string, Case> = {
 };
 
 const aBooking = isoId("a", "bk-confirmed");
+
+/** A pending ledger row on a booking, written directly; returns the effect name. */
+async function oweRaw(bookingId: string): Promise<string> {
+  const name = nid();
+  await rawSql
+    .prepare(
+      `INSERT INTO booking_effects (booking_id, effect, seq, effect_json, status, created_at)
+       VALUES (?1, ?2, (SELECT COALESCE(MAX(seq) + 1, 0) FROM booking_effects WHERE booking_id = ?1),
+       '{"kind":"write_calendar_event"}', 'pending', ?3)`,
+    )
+    .bind(bookingId, name, NOW)
+    .run();
+  return name;
+}
 const bBooking = isoId("b", "bk-confirmed");
 
 function engineQuery(org: typeof a) {

@@ -55,6 +55,16 @@ function get(path: string, e: object = env) {
   return app.request(path, {}, e);
 }
 
+/** A form token signed as the book page signs it, for a POST whose page shows no form. */
+function signed(type: string, startAt: number): Promise<string> {
+  const key = (env as unknown as { FORM_TOKEN_KEY: string }).FORM_TOKEN_KEY;
+  return issueFormToken(
+    key,
+    { orgId: ORG.orgId, sessionTypeId: ORG.typeIds[type] ?? "", startAt },
+    NOW,
+  );
+}
+
 async function formToken(path: string): Promise<string> {
   const html = await (await get(path)).text();
   const m = /name="_token" value="([^"]+)"/.exec(html);
@@ -420,8 +430,16 @@ describe("validation, honeypot and paid sessions write nothing", () => {
     expect(await count("SELECT COUNT(*) AS n FROM bookings")).toBe(before);
   });
 
+  it("a paid session type shows the notice instead of the form (review S6)", async () => {
+    const res = await get(`/${ORG.slug}/paid/book?start=${at}`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("This session needs online payment");
+    expect(html).not.toContain('name="_token"');
+  });
+
   it("a paid session type is refused before any hold (free only until WP11)", async () => {
-    const res = await post("paid", at);
+    const res = await post("paid", at, { token: await signed("paid", at) });
     expect(res.status).toBe(409);
     expect(await res.text()).toContain("This session needs online payment");
     expect(
@@ -615,8 +633,145 @@ describe("8.3 effects run through injected handlers", () => {
       .bind(await sha256Hex(token))
       .first<{ id: string; status: string }>();
     expect(row?.status).toBe("confirmed");
-    expect(
-      await count("SELECT COUNT(*) AS n FROM booking_effects WHERE booking_id = ?", row?.id ?? ""),
-    ).toBe(0);
+    // The effects stay owed, in the ledger, for the retry path (review S3).
+    const owed = await rawSql
+      .prepare("SELECT effect, status FROM booking_effects WHERE booking_id = ? ORDER BY seq")
+      .bind(row?.id ?? "")
+      .all();
+    expect(owed.results).toEqual([
+      { effect: "write_calendar_event", status: "pending" },
+      { effect: "send_email:booking_confirmed", status: "pending" },
+      { effect: "send_email:trainer_new_booking", status: "pending" },
+    ]);
+  });
+
+  it("review S2: a failing effect ledger does not lose the booker's link", async () => {
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...a: unknown[]) => {
+      logged.push(a.map(String).join(" "));
+    };
+    try {
+      const broken = () => ({
+        owed: () => Promise.reject(new Error("D1_ERROR: storage unavailable, secret@example.com")),
+        claim: async () => false,
+        done: async () => {},
+        release: async () => {},
+      });
+      const res = await post("lesson", TUESDAY_9AM + 10 * DAY, {
+        a: appWith({ ledger: broken }),
+        booker: { email: "linkkeeper@example.com" },
+      });
+      expect(res.status).toBe(303);
+      const token = (res.headers.get("Location") ?? "").slice(3);
+      expect(token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+      const page = await get(`/b/${token}`);
+      expect(await page.text()).toContain("<strong>Status:</strong> Confirmed");
+      // One fixed line: no token, email or error text (SEC10).
+      expect(logged).toEqual(["error: booking effects deferred"]);
+    } finally {
+      console.error = original;
+    }
+  });
+});
+
+describe("review nit (c): /b/{token} shows a lapsed hold as expired (DM5)", () => {
+  it("without any job having run", async () => {
+    const token = "ExpiredHoldToken000001";
+    const occ = fid("wp7r:lapsed-occ");
+    const start = TUESDAY_9AM + 11 * DAY;
+    await seed(rawSql, {
+      name: "lapsed hold",
+      rows: {
+        occurrences: [
+          {
+            id: occ,
+            session_type_id: ORG.typeIds.lesson ?? "",
+            trainer_id: ORG.trainerId,
+            start_at: start,
+            end_at: start + 3600,
+            capacity: 1,
+            created_at: NOW,
+          },
+        ],
+        bookings: [
+          {
+            id: fid("wp7r:lapsed"),
+            occurrence_id: occ,
+            org_id: ORG.orgId,
+            status: "held",
+            booker_name: "Held",
+            booker_email: "lapsed@example.com",
+            manage_token_hash: await sha256Hex(token),
+            hold_expires_at: NOW + 60,
+            price_cents_snapshot: 0,
+            currency: "usd",
+            policy_snapshot_json: "{}",
+            created_at: NOW,
+          },
+        ],
+      },
+    });
+    expect(await (await get(`/b/${token}`)).text()).toContain("Held, not confirmed yet");
+    clock = NOW + 60;
+    try {
+      expect(await (await get(`/b/${token}`)).text()).toContain(
+        "Expired: this time was not confirmed",
+      );
+    } finally {
+      clock = NOW;
+    }
+  });
+});
+
+describe("review S8 (C3): each public page render makes at most 3 D1 round trips", () => {
+  /** The real D1 binding, counting round trips: each first/all/run/raw, and each batch as one. */
+  function counting() {
+    const real = (env as unknown as { DB: D1Database }).DB;
+    let trips = 0;
+    const wrap = (stmt: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(stmt, {
+        get(target, prop, receiver) {
+          if (prop === "__real") return target;
+          const v = Reflect.get(target, prop, receiver);
+          if (typeof v !== "function") return v;
+          if (prop === "bind") return (...args: unknown[]) => wrap(v.apply(target, args));
+          if (["first", "all", "run", "raw"].includes(String(prop)))
+            return (...args: unknown[]) => {
+              trips++;
+              return v.apply(target, args);
+            };
+          return v.bind(target);
+        },
+      });
+    const db = new Proxy(real, {
+      get(target, prop, receiver) {
+        const v = Reflect.get(target, prop, receiver);
+        if (prop === "prepare") return (q: string) => wrap(target.prepare(q));
+        if (prop === "batch")
+          return (stmts: D1PreparedStatement[]) => {
+            trips++;
+            // Unwrap: batch needs the real statements.
+            return target.batch(
+              stmts.map((s) => (s as unknown as { __real?: D1PreparedStatement }).__real ?? s),
+            );
+          };
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    return { env: { ...env, DB: db }, trips: () => trips };
+  }
+
+  it.each([
+    ["org", `/${ORG.slug}`],
+    ["session", `/${ORG.slug}/clinic`],
+    ["book", `/${ORG.slug}/clinic/book?start=${TUESDAY_9AM + 12 * DAY}`],
+    ["booking", "/b/ExpiredHoldToken000001"],
+  ])("%s", async (_name, path) => {
+    const c = counting();
+    const res = await app.request(path, {}, c.env);
+    expect(res.status).toBe(200);
+    expect(c.trips()).toBeGreaterThan(0);
+    expect(c.trips()).toBeLessThanOrEqual(3);
   });
 });

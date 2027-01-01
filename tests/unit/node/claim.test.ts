@@ -33,6 +33,12 @@ describe("claimPlan", () => {
     expect([p.first, p.end]).toEqual([T, T + 1800]);
   });
 
+  it("an empty interval claims no cells", () => {
+    const p = claimPlan({ minutes: 0, bufferBeforeMin: 0, bufferAfterMin: 0 }, T);
+    expect(p.cells).toEqual([]);
+    expect([p.first, p.end]).toEqual([0, 0]);
+  });
+
   it("the limits are PLAN's numbers", () => {
     expect(HOLD_SECONDS).toBe(600);
     expect(HOLDS_PER_NETWORK_PER_HOUR).toBe(10);

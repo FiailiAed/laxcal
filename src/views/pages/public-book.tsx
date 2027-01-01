@@ -98,7 +98,8 @@ export function bookPage(nonce: string, p: BookPageProps): string {
           required
           autocomplete="off"
         />
-        <div class="hp">
+        {/* SEC5 honeypot: off screen and hidden from assistive technology; people leave it empty. */}
+        <div class="hp" aria-hidden="true">
           <label for="website">Leave this field empty</label>
           <input id="website" name="website" type="text" tabindex={-1} autocomplete="off" />
         </div>

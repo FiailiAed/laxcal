@@ -2,7 +2,7 @@
 // The public booking flow (PLAN 8.2, 8.3) as plain functions, with no HTTP and no views, so the
 // routes in ./booking.ts and scripts/trace-booking.ts (AC-7.7) run exactly the same code.
 import { confirmHold, holdSlot } from "../../db/claims.ts";
-import { claimEffects, finishEffects, releaseEffects } from "../../db/effects.ts";
+import { claimEffect, finishEffect, listOwedEffects, releaseEffect } from "../../db/effects.ts";
 import { newId } from "../../db/ids.ts";
 import { getOrgBySlug, type Organization } from "../../db/organizations.ts";
 import { type EngineRows, loadEngineRows } from "../../db/public.ts";
@@ -20,7 +20,13 @@ import {
   policySnapshot,
   RATE_WINDOW_SECONDS,
 } from "../../domain/claim.ts";
-import { type EffectHandlers, type RunResult, runEffects } from "../../domain/effects.ts";
+import {
+  type EffectHandlers,
+  type EffectLedger,
+  owe,
+  type RunResult,
+  runOwed,
+} from "../../domain/effects.ts";
 import { checkSlug } from "../../domain/org-setup.ts";
 import { addDays, checkSessionSlug } from "../../domain/session-setup.ts";
 import { type Described, describeAll, utcMidnight } from "../../domain/time.ts";
@@ -176,10 +182,38 @@ export type BookDeps = {
   calendar: CalendarProvider;
   effects: EffectHandlers;
   sleep: (ms: number) => Promise<void>;
+  /** The S2 ledger of an organization. Default: D1 (ledgerFor). Tests pass a failing one. */
+  ledger?: (orgId: string, db: Db) => EffectLedger;
 };
 
+/** The D1 ledger of one organization (src/db/effects.ts). */
+export function ledgerFor(orgId: string, db: Db, now: () => number): EffectLedger {
+  return {
+    owed: (id) => listOwedEffects(orgId, id, db),
+    claim: (id, name) => claimEffect(orgId, id, name, now(), db),
+    done: (id, name) => finishEffect(orgId, id, name, now(), db),
+    release: (id, name) => releaseEffect(orgId, id, name, db),
+  };
+}
+
+/**
+ * The retry path (S2, S3): carries out every effect the booking still owes, in order. bookFree
+ * calls it right after confirming; a later job calls it for each booking listed by
+ * listBookingsOwingEffects (src/db/effects.ts), which includes runs that died more than 5 minutes
+ * ago.
+ */
+export function runBookingEffects(
+  db: Db,
+  deps: Pick<BookDeps, "now" | "effects" | "ledger">,
+  orgId: string,
+  bookingId: string,
+): Promise<RunResult> {
+  const ledger = deps.ledger ? deps.ledger(orgId, db) : ledgerFor(orgId, db, deps.now);
+  return runOwed(bookingId, deps.effects, ledger);
+}
+
 export type BookResult =
-  | { ok: true; bookingId: string; token: string; effects: RunResult; confirmed: boolean }
+  | { ok: true; bookingId: string; token: string; effects: RunResult | null; confirmed: boolean }
   | {
       ok: false;
       reason: "conflict" | "calendar-unavailable" | "taken" | "network-limit" | "email-limit";
@@ -261,15 +295,19 @@ export async function bookFree(
   const toHeld = transition("none", { type: "claim_succeeded", paid: false });
   const toConfirmed = transition(toHeld.ok ? toHeld.state : "none", { type: "free_session" });
   if (!toConfirmed.ok) throw new Error("booking state machine refused a free booking");
-  const confirmed = await timed(t, "db", () => confirmHold(org.id, bookingId, deps.now(), db));
-  const effects = confirmed
-    ? await timed(t, "db", () =>
-        runEffects(bookingId, toConfirmed.effects, deps.effects, {
-          claim: (id, names) => claimEffects(org.id, id, names, deps.now(), db),
-          done: (id, names) => finishEffects(org.id, id, names, deps.now(), db),
-          release: (id, names) => releaseEffects(org.id, id, names, db),
-        }),
-      )
-    : { ran: [], skipped: [], failed: [] };
+  // The state change and the effects it owes, in one batch (S3).
+  const confirmed = await timed(t, "db", () =>
+    confirmHold(org.id, bookingId, deps.now(), owe(toConfirmed.effects), db),
+  );
+  let effects: RunResult | null = null;
+  if (confirmed) {
+    try {
+      effects = await timed(t, "db", () => runBookingEffects(db, deps, org.id, bookingId));
+    } catch {
+      // The booking is confirmed and its effects are in the ledger for the retry path. The booker
+      // still gets their link. A fixed code only: no token, email or error text (SEC10).
+      console.error("error: booking effects deferred");
+    }
+  }
   return { ok: true, bookingId, token, effects, confirmed };
 }

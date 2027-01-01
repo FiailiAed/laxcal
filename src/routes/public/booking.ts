@@ -80,6 +80,7 @@ export function bookingRoutes(deps: AppDeps) {
     calendar: deps.calendar ?? noCalendar,
     effects: deps.effects ?? WP7_HANDLERS,
     sleep: deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    ...(deps.ledger ? { ledger: deps.ledger } : {}),
   };
 
   /** The time list for 14 days from `fromDate`, optionally with a notice. */
@@ -209,7 +210,9 @@ export function bookingRoutes(deps: AppDeps) {
               themeBg: bk.themeBg,
               themeText: bk.themeText,
             },
-            status: bk.status,
+            // DM5: a hold past its expiry is expired, whether or not a job has marked it yet.
+            status:
+              bk.status === "held" && (bk.holdExpiresAt ?? 0) <= deps.now() ? "expired" : bk.status,
             sessionName: bk.sessionName,
             minutes: bk.minutes,
             when: longWhen(bk.startAt, bk.orgTz),
@@ -252,6 +255,10 @@ export function bookingRoutes(deps: AppDeps) {
         const startAt = parseStart(c.req.query("start"));
         if (!found || startAt === null) return c.notFound();
         const { org, st } = found;
+        // WP7 books free sessions only (WP11 adds payment): a paid type gets the notice, no form.
+        if (st.priceCents > 0) {
+          return timeList(c, t, org, st, fromOf(org, st, startAt), MESSAGES.paid);
+        }
         const check = await offered(c, t, org, st, startAt);
         if (!check.slot) return timeList(c, t, org, st, check.from, MESSAGES.gone);
         return bookForm(c, t, org, st, startAt);

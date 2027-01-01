@@ -41,6 +41,12 @@ describe("describeInstant", () => {
     });
   });
 
+  it("keeps working past the formatter cache size (64 zones)", () => {
+    const zones = Intl.supportedValuesOf("timeZone").slice(0, 80);
+    for (const z of zones) expect(zoneAt(0, z).abbr.length).toBeGreaterThan(0);
+    expect(describeInstant(at("2030-01-07T13:00:00Z"), NY).abbr).toBe("EST");
+  });
+
   it("reads an unknown zone as UTC", () => {
     expect(zoneAt(0, "Mars/Olympus")).toEqual({ offset: 0, abbr: "UTC" });
     expect(describeInstant(at("2030-01-07T13:00:00Z"), "Mars/Olympus")).toMatchObject({

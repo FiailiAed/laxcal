@@ -1,83 +1,113 @@
 // Copyright 1822 LACROSSE LLC
 // booking_effects: the S2 ledger (PLAN 8.3) behind src/domain/effects.ts. One row per booking ID
-// plus effect name. Every function takes orgId first and touches only that organization's
-// bookings (SEC4).
+// plus effect name. The rows are written as 'pending' by the state change itself (src/db/claims.ts
+// confirmHold); these functions run them. Every function takes orgId first and touches only that
+// organization's bookings (SEC4).
+import type { Effect } from "../domain/booking-states.ts";
+import type { OwedEffect } from "../domain/effects.ts";
 import type { Db } from "../platform/sql.ts";
 import { unwrap } from "./handle.ts";
 
 export const UNSCOPED = [] as const;
 
-/** A 'running' row older than this is taken to be from a run that died, and may be reclaimed. */
+/** A 'running' row older than this is taken to be from a run that died, and may be taken over. */
 export const STALE_RUN_SECONDS = 300;
 
+const ORG = "EXISTS (SELECT 1 FROM bookings b WHERE b.id = ?2 AND b.org_id = ?1)";
+
 const queries = {
-  // Claims the name unless it is done, or running and recent. ?4 is now, ?5 the stale cutoff.
-  claim: `INSERT INTO booking_effects (booking_id, effect, status, created_at)
-    SELECT ?2, ?3, 'running', ?4
-    WHERE EXISTS (SELECT 1 FROM bookings b WHERE b.id = ?2 AND b.org_id = ?1)
-    ON CONFLICT (booking_id, effect) DO UPDATE SET created_at = excluded.created_at
-      WHERE booking_effects.status = 'running' AND booking_effects.created_at < ?5`,
+  owed: `SELECT e.effect AS name, e.effect_json AS effectJson FROM booking_effects e
+    WHERE e.booking_id = ?2 AND e.status <> 'done' AND ${ORG} ORDER BY e.seq`,
+  // ?4 now, ?5 the stale cutoff.
+  claim: `UPDATE booking_effects SET status = 'running', started_at = ?4
+    WHERE booking_id = ?2 AND effect = ?3 AND ${ORG}
+      AND (status = 'pending' OR (status = 'running' AND started_at < ?5))`,
   done: `UPDATE booking_effects SET status = 'done', done_at = ?4
-    WHERE booking_id = ?2 AND effect = ?3 AND status = 'running'
-      AND EXISTS (SELECT 1 FROM bookings b WHERE b.id = ?2 AND b.org_id = ?1)`,
-  release: `DELETE FROM booking_effects
-    WHERE booking_id = ?2 AND effect = ?3 AND status = 'running'
-      AND EXISTS (SELECT 1 FROM bookings b WHERE b.id = ?2 AND b.org_id = ?1)`,
+    WHERE booking_id = ?2 AND effect = ?3 AND status = 'running' AND ${ORG}`,
+  release: `UPDATE booking_effects SET status = 'pending', started_at = NULL
+    WHERE booking_id = ?2 AND effect = ?3 AND status = 'running' AND ${ORG}`,
   list: `SELECT e.effect, e.status FROM booking_effects e
+    WHERE e.booking_id = ?2 AND ${ORG} ORDER BY e.seq`,
+  // The retry path: bookings of orgId with an effect pending, or running but stale.
+  owing: `SELECT DISTINCT e.booking_id AS bookingId FROM booking_effects e
     JOIN bookings b ON b.id = e.booking_id AND b.org_id = ?1
-    WHERE e.booking_id = ?2 ORDER BY e.created_at, e.effect`,
+    WHERE e.status = 'pending' OR (e.status = 'running' AND e.started_at < ?2)
+    ORDER BY e.booking_id LIMIT ?3`,
 } as const;
 
-/** The names this caller now owns: newly claimed, or reclaimed from a stale run. One batch. */
-export async function claimEffects(
+/** The booking's effects that are not done, in the order they were owed. */
+export async function listOwedEffects(
   orgId: string,
   bookingId: string,
-  names: readonly string[],
-  now: number,
   db: Db,
-): Promise<Set<string>> {
-  const sql = unwrap(db);
-  const results = await sql.batch(
-    names.map((n) =>
-      sql.prepare(queries.claim).bind(orgId, bookingId, n, now, now - STALE_RUN_SECONDS),
-    ),
-  );
-  return new Set(names.filter((_, i) => results[i]?.meta.changes === 1));
+): Promise<OwedEffect[]> {
+  const { results } = await unwrap(db)
+    .prepare(queries.owed)
+    .bind(orgId, bookingId)
+    .all<{ name: string; effectJson: string }>();
+  return results.map((r) => ({ name: r.name, effect: JSON.parse(r.effectJson) as Effect }));
 }
 
-export async function finishEffects(
+/** True when this caller now runs the effect: it was pending, or running but stale. */
+export async function claimEffect(
   orgId: string,
   bookingId: string,
-  names: readonly string[],
+  name: string,
+  now: number,
+  db: Db,
+): Promise<boolean> {
+  const res = await unwrap(db)
+    .prepare(queries.claim)
+    .bind(orgId, bookingId, name, now, now - STALE_RUN_SECONDS)
+    .run();
+  return res.meta.changes === 1;
+}
+
+export async function finishEffect(
+  orgId: string,
+  bookingId: string,
+  name: string,
   now: number,
   db: Db,
 ): Promise<void> {
-  const sql = unwrap(db);
-  await sql.batch(names.map((n) => sql.prepare(queries.done).bind(orgId, bookingId, n, now)));
+  await unwrap(db).prepare(queries.done).bind(orgId, bookingId, name, now).run();
 }
 
-export async function releaseEffects(
+export async function releaseEffect(
   orgId: string,
   bookingId: string,
-  names: readonly string[],
+  name: string,
   db: Db,
 ): Promise<void> {
-  const sql = unwrap(db);
-  await sql.batch(names.map((n) => sql.prepare(queries.release).bind(orgId, bookingId, n)));
+  await unwrap(db).prepare(queries.release).bind(orgId, bookingId, name).run();
 }
 
-/** The ledger of one booking, oldest first (tests and, later, the trainer's bookings page). */
+/** The ledger of one booking, in order (tests and, later, the trainer's bookings page). */
 export async function listEffects(
   orgId: string,
   bookingId: string,
   db: Db,
-): Promise<{ effect: string; status: "running" | "done" }[]> {
+): Promise<{ effect: string; status: "pending" | "running" | "done" }[]> {
   return (
     await unwrap(db)
       .prepare(queries.list)
       .bind(orgId, bookingId)
-      .all<{ effect: string; status: "running" | "done" }>()
+      .all<{ effect: string; status: "pending" | "running" | "done" }>()
   ).results;
+}
+
+/** Bookings of orgId that owe an effect now: the input of the retry job. */
+export async function listBookingsOwingEffects(
+  orgId: string,
+  now: number,
+  limit: number,
+  db: Db,
+): Promise<string[]> {
+  const { results } = await unwrap(db)
+    .prepare(queries.owing)
+    .bind(orgId, now - STALE_RUN_SECONDS, limit)
+    .all<{ bookingId: string }>();
+  return results.map((r) => r.bookingId);
 }
 
 /** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */

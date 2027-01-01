@@ -131,7 +131,10 @@ async function main(): Promise<void> {
       "pure function, no I/O",
     );
 
-    const formKey = env.FORM_TOKEN_KEY ?? "";
+    if (!env.FORM_TOKEN_KEY || !env.RATE_LIMIT_KEY) {
+      throw new Error("No booking keys: copy .dev.vars.example to .dev.vars first.");
+    }
+    const formKey = env.FORM_TOKEN_KEY;
     const binding = { orgId: org.id, sessionTypeId: st.id, startAt: slot.startAt };
     const formToken = await issueFormToken(formKey, binding, now);
     step(
@@ -163,7 +166,7 @@ async function main(): Promise<void> {
       "accepted",
     );
 
-    const net = await networkHash(env.RATE_LIMIT_KEY ?? "", "127.0.0.1");
+    const net = await networkHash(env.RATE_LIMIT_KEY, "127.0.0.1");
     step(
       "Hash the client network for the per-network limit (SEC5)",
       "src/platform/rate-limit.ts",
@@ -196,11 +199,16 @@ async function main(): Promise<void> {
       "transition",
       "effects: write_calendar_event, two emails",
     );
-    step("  Confirm the hold in D1", "src/db/claims.ts", "confirmHold", "see the result below");
     step(
-      "  Run the effects, each once (S2)",
+      "  Confirm the hold and write the effects it owes, in one batch (S3)",
+      "src/db/claims.ts",
+      "confirmHold",
+      "see the result below",
+    );
+    step(
+      "  Run the owed effects, each once, in order (S2); also the retry path",
       "src/domain/effects.ts",
-      "runEffects",
+      "runOwed",
       "see the result below",
     );
 
@@ -220,7 +228,7 @@ async function main(): Promise<void> {
       "bookFree: the whole of it",
       FLOW,
       "bookFree",
-      `booking ${result.bookingId} ${result.confirmed ? "confirmed" : "NOT confirmed"}; effects ran: ${result.effects.ran.join(", ")}`,
+      `booking ${result.bookingId} ${result.confirmed ? "confirmed" : "NOT confirmed"}; effects ran: ${result.effects ? result.effects.ran.join(", ") : "deferred to the retry path"}`,
     );
 
     const stored = await getBookingByTokenHash(await sha256Hex(result.token), db);

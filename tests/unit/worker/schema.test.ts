@@ -161,7 +161,16 @@ const SECTION_7: Record<string, string[]> = {
 // WP7, migrations/0002_booking_flow.sql: additive tables beside section 7 (DM6).
 const WP7_TABLES: Record<string, string[]> = {
   hold_rate_log: ["booking_id", "ip_hash", "created_at"],
-  booking_effects: ["booking_id", "effect", "status", "created_at", "done_at"],
+  booking_effects: [
+    "booking_id",
+    "effect",
+    "seq",
+    "effect_json",
+    "status",
+    "created_at",
+    "started_at",
+    "done_at",
+  ],
 };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
@@ -211,7 +220,7 @@ describe("AC-3.1: tables and columns", () => {
     await expect(
       db
         .prepare(
-          "INSERT INTO booking_effects (booking_id, effect, status, created_at) VALUES ('x', 'e', 'maybe', 1)",
+          "INSERT INTO booking_effects (booking_id, effect, seq, effect_json, status, created_at) VALUES ('x', 'e', 0, '{}', 'maybe', 1)",
         )
         .run(),
     ).rejects.toThrow(/CHECK|FOREIGN/);

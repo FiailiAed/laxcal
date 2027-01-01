@@ -28,6 +28,7 @@ const EVENTS: Record<EventType, Event> = {
     type: "reschedule_before_cutoff",
     newStartAt: 1_894_021_200,
     samePrice: true,
+    seq: 1,
   },
 };
 
@@ -167,10 +168,10 @@ describe("AC-7.3: every row of the PLAN 8.3 table", () => {
       state: "confirmed",
       via: [],
       effects: [
-        "claim_new_slot@1894021200",
-        "release_old_slot@1894021200",
-        "update_calendar_event@1894021200",
-        "send_email:rescheduled",
+        "claim_new_slot#1",
+        "release_old_slot#1",
+        "update_calendar_event#1",
+        "send_email:rescheduled#1",
       ],
     });
     // A different price is refused in v1.
@@ -179,8 +180,26 @@ describe("AC-7.3: every row of the PLAN 8.3 table", () => {
         type: "reschedule_before_cutoff",
         newStartAt: 1,
         samePrice: false,
+        seq: 1,
       }),
     ).toEqual({ ok: false, error: "a different price is refused in v1" });
+    // Without a valid sequence number the effects could not be keyed (S2).
+    for (const seq of [0, -1, 1.5, Number.NaN])
+      expect(
+        transition("confirmed", {
+          type: "reschedule_before_cutoff",
+          newStartAt: 1,
+          samePrice: true,
+          seq,
+        }),
+      ).toEqual({ ok: false, error: "a reschedule needs its sequence number (1, 2, ...)" });
+    // The new start is carried on the effects that need it.
+    const r = transition("confirmed", EVENTS.reschedule_before_cutoff);
+    expect(r.ok && r.effects[0]).toEqual({
+      kind: "claim_new_slot",
+      startAt: 1_894_021_200,
+      seq: 1,
+    });
   });
 
   it("the table above lists every event type once", () => {
@@ -222,10 +241,17 @@ describe("S2: effect names", () => {
     }
   });
 
-  it("differ between two reschedules of the same booking", () => {
-    const at = (t: number) =>
-      names("confirmed", { type: "reschedule_before_cutoff", newStartAt: t, samePrice: true })
+  it("every effect name differs between reschedules, including A to B and back to A", () => {
+    const A = 1_894_021_200;
+    const B = A + 3600;
+    const move = (newStartAt: number, seq: number) =>
+      names("confirmed", { type: "reschedule_before_cutoff", newStartAt, samePrice: true, seq })
         .effects;
-    expect(at(1)).not.toEqual(at(2));
+    const all = [move(B, 1), move(A, 2), move(B, 3)].flat();
+    expect(all).toHaveLength(12);
+    expect(new Set(all).size).toBe(12);
+    // And none collides with the names of the confirmation itself.
+    const confirmed = names("held", EVENTS.free_session).effects;
+    for (const n of confirmed) expect(all).not.toContain(n);
   });
 });

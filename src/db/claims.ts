@@ -13,11 +13,14 @@
 // I2: live bookings on an occurrence never exceed its capacity. Statement (d) inserts the booking
 //     only while the live count (DM5) is below the occurrence's capacity. D1 runs one batch at a
 //     time against a database, so the count and the insert cannot interleave with another claim.
+import type { OwedEffect } from "../domain/effects.ts";
 import type { Db } from "../platform/sql.ts";
 import { unwrap } from "./handle.ts";
 import { live } from "./live.ts";
 
-export const UNSCOPED = [] as const;
+export const UNSCOPED = [
+  "isConstraintError", // pure helper: reads an error, no table
+] as const;
 
 export type HoldRequest = {
   bookingId: string;
@@ -66,11 +69,15 @@ const queries = {
     WHERE st.id = ?2 AND st.org_id = ?3 AND st.trainer_id = ?4 AND st.active = 1
     ON CONFLICT (session_type_id, trainer_id, start_at) DO NOTHING`,
   // (c) One row per cell. Cells this occurrence already holds are skipped; a cell held by any
-  // other occurrence is a primary key conflict, which aborts the batch (I1).
+  // other occurrence is a primary key conflict, which aborts the batch (I1). An occurrence that
+  // already has a live booking keeps the cells it stored when first booked and gets no new ones,
+  // so a buffer lengthened since then does not turn every later booking of it into a conflict.
+  // ?4 is now.
   cells: `INSERT INTO slot_claims (trainer_id, cell_start, occurrence_id, created_at)
     SELECT ?1, j.value, o.id, ?4
     FROM occurrences o, json_each(?5) j
     WHERE o.session_type_id = ?2 AND o.trainer_id = ?1 AND o.start_at = ?3
+      AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.occurrence_id = o.id AND ${live("b", 4)})
       AND NOT EXISTS (SELECT 1 FROM slot_claims s
         WHERE s.trainer_id = ?1 AND s.cell_start = j.value AND s.occurrence_id = o.id)`,
   // (d) The booking, held for 10 minutes, only while: live bookings < capacity (I2), this email
@@ -104,6 +111,15 @@ const queries = {
   // 8.3 row "held / free session": held -> confirmed, only while the hold is live.
   confirm: `UPDATE bookings SET status = 'confirmed', confirmed_at = ?3
     WHERE id = ?2 AND org_id = ?1 AND status = 'held' AND hold_expires_at > ?3`,
+  // S2/S3: one effect the confirmation owes, as a pending ledger row, in the same batch. Written
+  // only if this batch confirmed the booking (confirmed_at is this batch's now); `seq` continues
+  // the booking's order.
+  owe: `INSERT INTO booking_effects (booking_id, effect, seq, effect_json, status, created_at)
+    SELECT ?2, ?4, (SELECT COALESCE(MAX(e.seq) + 1, 0) FROM booking_effects e WHERE e.booking_id = ?2),
+      ?5, 'pending', ?3
+    WHERE EXISTS (SELECT 1 FROM bookings b WHERE b.id = ?2 AND b.org_id = ?1
+      AND b.status = 'confirmed' AND b.confirmed_at = ?3)
+    ON CONFLICT (booking_id, effect) DO NOTHING`,
 } as const;
 
 /**
@@ -151,9 +167,13 @@ export async function holdSlot(orgId: string, r: HoldRequest, db: Db): Promise<H
       sql.prepare(queries.abortUnlessBooked).bind(r.trainerId, r.bookingId),
     ]);
     return { status: "held" };
-  } catch {
-    // The batch rolled back, so nothing was written. Tell the booker why. If D1 itself is failing,
-    // these reads fail too and the error reaches the 500 handler.
+  } catch (e) {
+    // Only a constraint failure means the claim lost: the slot_claims primary key (I1) or the
+    // deliberate CHECK of abortUnlessBooked. Anything else (D1 down, a bad statement) is a real
+    // error for the 500 handler, which logs the route only (SEC10). The batch rolled back either
+    // way, so nothing was written.
+    if (!isConstraintError(e)) throw e;
+    // Tell the booker why.
     const [net, mail] = await sql.batch([
       sql.prepare(queries.networkCount).bind(r.networkHash, since),
       sql.prepare(queries.emailCount).bind(b.email, r.now),
@@ -166,15 +186,31 @@ export async function holdSlot(orgId: string, r: HoldRequest, db: Db): Promise<H
   }
 }
 
-/** 8.3 "held / free session". False when the hold is gone (expired, or not this org's). */
+/** SQLite reports a constraint failure as SQLITE_CONSTRAINT ("... constraint failed"). */
+export function isConstraintError(e: unknown): boolean {
+  return e instanceof Error && /SQLITE_CONSTRAINT|constraint failed/i.test(e.message);
+}
+
+/**
+ * 8.3 "held / free session", and the effects the confirmation owes written as pending ledger
+ * rows, in one batch (S3: a crash after it never loses them). False when the hold is gone
+ * (expired, or not this org's); then no row is written.
+ */
 export async function confirmHold(
   orgId: string,
   bookingId: string,
   now: number,
+  owed: readonly OwedEffect[],
   db: Db,
 ): Promise<boolean> {
-  const res = await unwrap(db).prepare(queries.confirm).bind(orgId, bookingId, now).run();
-  return res.meta.changes === 1;
+  const sql = unwrap(db);
+  const [confirmed] = await sql.batch([
+    sql.prepare(queries.confirm).bind(orgId, bookingId, now),
+    ...owed.map((o) =>
+      sql.prepare(queries.owe).bind(orgId, bookingId, now, o.name, JSON.stringify(o.effect)),
+    ),
+  ]);
+  return confirmed?.meta.changes === 1;
 }
 
 /** Test-only: the SQL text, for the query-plan test. Code outside src/db MUST NOT import it. */
