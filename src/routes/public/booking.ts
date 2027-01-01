@@ -5,11 +5,12 @@
 import { type Context, Hono } from "hono";
 import { getBookingByTokenHash } from "../../db/bookings.ts";
 import type { Organization } from "../../db/organizations.ts";
-import { listBookableTypes } from "../../db/public.ts";
+import { loadOrgPage } from "../../db/public.ts";
 import type { SessionType } from "../../db/session-types.ts";
 import { checkBooker, echo, FIELDS, type FieldName } from "../../domain/booking-form.ts";
 import { UPCOMING_PER_EMAIL } from "../../domain/claim.ts";
 import { WP7_HANDLERS } from "../../domain/effects.ts";
+import { checkSlug } from "../../domain/org-setup.ts";
 import { addDays, localDate } from "../../domain/session-setup.ts";
 import { describeInstant, isDate, longWhen, monthDay } from "../../domain/time.ts";
 import type { AppDeps, AppEnv } from "../../platform/context.ts";
@@ -23,13 +24,14 @@ import { bookingPage } from "../../views/pages/public-booking.tsx";
 import { orgPage } from "../../views/pages/public-org.tsx";
 import { sessionPage } from "../../views/pages/public-session.tsx";
 import {
+  type Bookable,
   type BookDeps,
   bookFree,
   DAYS_SHOWN,
-  findOrg,
-  findSessionType,
-  loadSlots,
+  loadBookable,
+  slotsAt,
   type Timing,
+  utcDate,
 } from "./book-flow.ts";
 
 type Ctx = Context<AppEnv>;
@@ -90,15 +92,15 @@ export function bookingRoutes(deps: AppDeps) {
   async function timeList(
     c: Ctx,
     t: Timing,
-    org: Organization,
-    st: SessionType,
+    b: Bookable,
     fromDate: string,
     notice?: string,
     status: Status = 200,
   ): Promise<Response> {
+    const { org, st } = b;
     const now = deps.now();
     const today = localDate(now, org.tz);
-    const { slots } = await loadSlots(database(c.env), org, st, fromDate, now, t);
+    const { slots } = await slotsAt(database(c.env), b, fromDate, now, t);
     const base = `/${org.slug}/${st.slug}`;
     const next = addDays(fromDate, DAYS_SHOWN);
     const previous = addDays(fromDate, -DAYS_SHOWN);
@@ -134,15 +136,15 @@ export function bookingRoutes(deps: AppDeps) {
   async function bookForm(
     c: Ctx,
     t: Timing,
-    org: Organization,
-    st: SessionType,
+    b: Bookable,
     startAt: number,
     extra: { form?: BookForm; notice?: string; status?: Status } = {},
   ): Promise<Response> {
+    const { org, st } = b;
     const key = c.env.FORM_TOKEN_KEY;
     const host = new URL(c.req.url).hostname;
     if (!usableKey(key, host) || !usableKey(c.env.RATE_LIMIT_KEY, host)) {
-      return timeList(c, t, org, st, fromOf(org, st, startAt), MESSAGES.closed, 503);
+      return timeList(c, t, b, fromOf(org, st, startAt), MESSAGES.closed, 503);
     }
     const token = await issueFormToken(
       key,
@@ -168,19 +170,26 @@ export function bookingRoutes(deps: AppDeps) {
     );
   }
 
-  /** Org and session type from the path, or null (404). */
-  async function resolve(c: Ctx, t: Timing) {
+  /**
+   * Org, session type and engine rows from the path, in one D1 round trip, or null (404). `guess`
+   * is the UTC date the page will most likely start on.
+   */
+  function resolve(c: Ctx, t: Timing, guess: string): Promise<Bookable | null> {
     const db = database(c.env);
-    const org = await findOrg(db, c.req.param("org") ?? "", t);
-    if (!org) return null;
-    const st = await findSessionType(db, org, c.req.param("session") ?? "", t);
-    return st ? { org, st } : null;
+    return loadBookable(
+      db,
+      c.req.param("org") ?? "",
+      c.req.param("session") ?? "",
+      guess,
+      deps.now(),
+      t,
+    );
   }
 
-  /** Whether `startAt` is offered now; loads the 14 days from its local date. */
-  async function offered(c: Ctx, t: Timing, org: Organization, st: SessionType, startAt: number) {
-    const from = fromOf(org, st, startAt);
-    const loaded = await loadSlots(database(c.env), org, st, from, deps.now(), t);
+  /** Whether `startAt` is offered now, over the 14 days from its local date. */
+  async function offered(c: Ctx, t: Timing, b: Bookable, startAt: number) {
+    const from = fromOf(b.org, b.st, startAt);
+    const loaded = await slotsAt(database(c.env), b, from, deps.now(), t);
     return {
       from,
       calendar: loaded.calendar,
@@ -232,40 +241,49 @@ export function bookingRoutes(deps: AppDeps) {
       // GET /{org}?page=: 20 session types per page.
       .get("/:org", async (c) => {
         const t: Timing = { db: 0, avail: 0 };
-        const org = await findOrg(database(c.env), c.req.param("org"), t);
-        if (!org) return c.notFound();
+        const slug = c.req.param("org");
+        // A slug that cannot be an organization's (reserved, P6, or malformed) is not looked up.
+        if (!checkSlug(slug).ok) return c.notFound();
         const p = c.req.query("page") ?? "1";
         const page = /^[1-9]\d{0,3}$/.test(p) ? Number(p) : 1;
+        // One D1 round trip (C3): the organization and its page of session types.
         const start = performance.now();
-        const { rows, hasNext } = await listBookableTypes(org.id, page, database(c.env));
+        const { org, rows, hasNext } = await loadOrgPage(slug, page, database(c.env));
         t.db += performance.now() - start;
+        if (!org) return c.notFound();
         return finish(c, t, () => orgPage(c.get("nonce"), { org, types: rows, page, hasNext }));
       })
 
       // GET /{org}/{session}?from=: 14 days of starts.
       .get("/:org/:session", async (c) => {
         const t: Timing = { db: 0, avail: 0 };
-        const found = await resolve(c, t);
+        const asked = c.req.query("from");
+        const utcToday = utcDate(deps.now());
+        // The page starts on `from` when it is a date from today on, else on today.
+        const guess = asked && isDate(asked) && asked >= utcToday ? asked : utcToday;
+        const found = await resolve(c, t, guess);
         if (!found) return c.notFound();
         const today = localDate(deps.now(), found.org.tz);
-        const from = clampFrom(c.req.query("from"), today, found.st.maxDaysAhead);
-        return timeList(c, t, found.org, found.st, from);
+        const from = clampFrom(asked, today, found.st.maxDaysAhead);
+        return timeList(c, t, found, from);
       })
 
       // GET /{org}/{session}/book?start=: the chosen time, checked again, and the form.
       .get("/:org/:session/book", async (c) => {
         const t: Timing = { db: 0, avail: 0 };
-        const found = await resolve(c, t);
         const startAt = parseStart(c.req.query("start"));
-        if (!found || startAt === null) return c.notFound();
+        if (startAt === null) return c.notFound();
+        // The list around a start begins on the start's local date: guess its UTC date.
+        const found = await resolve(c, t, utcDate(startAt));
+        if (!found) return c.notFound();
         const { org, st } = found;
         // WP7 books free sessions only (WP11 adds payment): a paid type gets the notice, no form.
         if (st.priceCents > 0) {
-          return timeList(c, t, org, st, fromOf(org, st, startAt), MESSAGES.paid);
+          return timeList(c, t, found, fromOf(org, st, startAt), MESSAGES.paid);
         }
-        const check = await offered(c, t, org, st, startAt);
-        if (!check.slot) return timeList(c, t, org, st, check.from, MESSAGES.gone);
-        return bookForm(c, t, org, st, startAt);
+        const check = await offered(c, t, found, startAt);
+        if (!check.slot) return timeList(c, t, found, check.from, MESSAGES.gone);
+        return bookForm(c, t, found, startAt);
       })
 
       // POST /{org}/{session}/book: PLAN 8.2, then 303 to /b/{token} (P5).
@@ -273,23 +291,23 @@ export function bookingRoutes(deps: AppDeps) {
         const t: Timing = { db: 0, avail: 0 };
         c.header("Cache-Control", "no-store");
         if (crossSite((n) => c.req.header(n), c.req.url)) return c.text("Forbidden", 403);
-        const found = await resolve(c, t);
-        if (!found) return c.notFound();
-        const { org, st } = found;
         const body = await c.req.parseBody();
         const startAt = parseStart(body.start);
         if (startAt === null) return c.notFound();
+        const found = await resolve(c, t, utcDate(startAt));
+        if (!found) return c.notFound();
+        const { org, st } = found;
         const text = (n: string) => (typeof body[n] === "string" ? (body[n] as string) : "");
 
         const formKey = c.env.FORM_TOKEN_KEY;
         const rateKey = c.env.RATE_LIMIT_KEY;
         const host = new URL(c.req.url).hostname;
         if (!usableKey(formKey, host) || !usableKey(rateKey, host)) {
-          return timeList(c, t, org, st, fromOf(org, st, startAt), MESSAGES.closed, 503);
+          return timeList(c, t, found, fromOf(org, st, startAt), MESSAGES.closed, 503);
         }
         const binding = { orgId: org.id, sessionTypeId: st.id, startAt };
         if (!(await checkFormToken(formKey, body._token, binding, deps.now()))) {
-          return timeList(c, t, org, st, fromOf(org, st, startAt), MESSAGES.expired, 403);
+          return timeList(c, t, found, fromOf(org, st, startAt), MESSAGES.expired, 403);
         }
 
         // Step 1: validate (the honeypot first).
@@ -301,7 +319,7 @@ export function bookingRoutes(deps: AppDeps) {
         if (!checked.ok) {
           const errors = "errors" in checked ? checked.errors : {};
           const notice = "errors" in checked ? undefined : MESSAGES.retry;
-          return bookForm(c, t, org, st, startAt, {
+          return bookForm(c, t, found, startAt, {
             form: { values: echo(input), errors },
             notice,
             status: 400,
@@ -309,12 +327,12 @@ export function bookingRoutes(deps: AppDeps) {
         }
         // WP7 books free sessions only: a paid type is refused before any hold is made (WP11).
         if (st.priceCents > 0) {
-          return timeList(c, t, org, st, fromOf(org, st, startAt), MESSAGES.paid, 409);
+          return timeList(c, t, found, fromOf(org, st, startAt), MESSAGES.paid, 409);
         }
 
         // The start must still be offered (the rules, overrides and claims may have changed).
-        const check = await offered(c, t, org, st, startAt);
-        if (!check.slot) return timeList(c, t, org, st, check.from, MESSAGES.gone, 409);
+        const check = await offered(c, t, found, startAt);
+        if (!check.slot) return timeList(c, t, found, check.from, MESSAGES.gone, 409);
 
         const networks = await networkHashes(
           rateKey,
@@ -339,25 +357,25 @@ export function bookingRoutes(deps: AppDeps) {
         switch (result.reason) {
           case "conflict":
           case "taken":
-            return timeList(c, t, org, st, check.from, MESSAGES.taken, 409);
+            return timeList(c, t, found, check.from, MESSAGES.taken, 409);
           case "calendar-unavailable":
-            return bookForm(c, t, org, st, startAt, {
+            return bookForm(c, t, found, startAt, {
               form,
               notice: MESSAGES.calendar,
               status: 503,
             });
           case "network-limit":
-            return bookForm(c, t, org, st, startAt, {
+            return bookForm(c, t, found, startAt, {
               form,
               notice: MESSAGES.network,
               status: 429,
             });
           case "wide-network-limit":
-            return bookForm(c, t, org, st, startAt, { form, notice: MESSAGES.wide, status: 429 });
+            return bookForm(c, t, found, startAt, { form, notice: MESSAGES.wide, status: 429 });
           case "email-limit":
-            return bookForm(c, t, org, st, startAt, { form, notice: MESSAGES.email, status: 429 });
+            return bookForm(c, t, found, startAt, { form, notice: MESSAGES.email, status: 429 });
           case "email-upcoming-limit":
-            return bookForm(c, t, org, st, startAt, {
+            return bookForm(c, t, found, startAt, {
               form,
               notice: MESSAGES.upcoming,
               status: 429,

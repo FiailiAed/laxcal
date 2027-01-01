@@ -24,10 +24,10 @@ import type { Db, Sql } from "../src/platform/sql.ts";
 import { noCalendar } from "../src/providers/calendar/index.ts";
 import {
   bookFree,
-  findOrg,
-  findSessionType,
-  loadSlots,
+  loadBookable,
+  slotsAt,
   type Timing,
+  utcDate,
 } from "../src/routes/public/book-flow.ts";
 
 const refused = process.argv
@@ -96,32 +96,30 @@ async function main(): Promise<void> {
     const t: Timing = { db: 0, avail: 0 };
     const now = Math.floor(Date.now() / 1000);
 
-    const org = await findOrg(db, ORG_SLUG, t);
-    if (!org) throw new Error("trace organization missing");
+    const found = await loadBookable(db, ORG_SLUG, TYPE_SLUG, utcDate(now), now, t);
+    if (!found) throw new Error("trace organization or session type missing");
+    const { org, st } = found;
     step(
-      "Find the organization by the slug in the URL (GET /{org})",
+      "GET /{org}/{session}: ONE D1 batch finds the organization and its active session type by the slugs in the URL, with the rules, overrides, busy time, occurrences and claims (C3)",
       FLOW,
-      "findOrg",
-      `${org.name}, time zone ${org.tz}`,
+      "loadBookable",
+      `${org.name} (${org.tz}); ${st.name}: ${st.minutes} min, capacity ${st.capacity}, ${st.priceCents === 0 ? "free" : "paid"}`,
     );
-
-    const st = await findSessionType(db, org, TYPE_SLUG, t);
-    if (!st) throw new Error("trace session type missing");
     step(
-      "Find its active session type (GET /{org}/{session})",
-      FLOW,
-      "findSessionType",
-      `${st.name}: ${st.minutes} min, capacity ${st.capacity}, ${st.priceCents === 0 ? "free" : "paid"}`,
+      "  ... the batch itself",
+      "src/db/public.ts",
+      "loadBookerPage",
+      "8 statements, one round trip",
     );
 
     const today = localDate(now, org.tz);
-    const { slots, calendar } = await loadSlots(db, org, st, today, now, t);
+    const { slots, calendar } = await slotsAt(db, found, today, now, t);
     const slot = slots[0];
     if (!slot) throw new Error("no open time in the next 14 days");
     step(
-      "Load rules, overrides, busy time, occurrences and claims in one D1 batch, then run the availability engine (PLAN 8.1)",
+      "Run the availability engine over those rows for 14 days from today (PLAN 8.1)",
       FLOW,
-      "loadSlots",
+      "engineSlots",
       `${slots.length} open starts in 14 days; first: ${longWhen(slot.startAt, org.tz)}`,
     );
     step(

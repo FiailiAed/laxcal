@@ -40,15 +40,34 @@ export async function safeEqual(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
+/**
+ * Imported HMAC keys, kept for the life of the isolate (WP7 perf: importKey ran on every form
+ * token and network hash). The map holds the same secrets the Worker's env already holds, as
+ * non-extractable CryptoKeys; it never leaves memory. Emptied past 8 distinct keys.
+ */
+const hmacKeys = new Map<string, Promise<CryptoKey>>();
+
+function hmacKey(key: string): Promise<CryptoKey> {
+  let k = hmacKeys.get(key);
+  if (k === undefined) {
+    if (hmacKeys.size >= 8) hmacKeys.clear();
+    k = crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(key),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    // A failed import is not kept, so the next call tries again.
+    k.catch(() => hmacKeys.delete(key));
+    hmacKeys.set(key, k);
+  }
+  return k;
+}
+
 /** HMAC-SHA256 of `message` under `key` (both UTF-8 text). */
 export async function hmacSha256(key: string, message: string): Promise<Uint8Array> {
-  const k = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(key),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  const k = await hmacKey(key);
   return new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(message)));
 }
 

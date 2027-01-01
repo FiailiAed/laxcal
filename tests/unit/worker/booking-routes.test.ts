@@ -814,7 +814,7 @@ describe("review nit (c): /b/{token} shows a lapsed hold as expired (DM5)", () =
   });
 });
 
-describe("review S8 (C3): each public page render makes at most 3 D1 round trips", () => {
+describe("C3 (review S8, WP7 perf): each booker page render makes exactly one D1 round trip", () => {
   /** The real D1 binding, counting round trips: each first/all/run/raw, and each batch as one. */
   function counting() {
     const real = (env as unknown as { DB: D1Database }).DB;
@@ -861,7 +861,27 @@ describe("review S8 (C3): each public page render makes at most 3 D1 round trips
     const c = counting();
     const res = await app.request(path, {}, c.env);
     expect(res.status).toBe(200);
-    expect(c.trips()).toBeGreaterThan(0);
-    expect(c.trips()).toBeLessThanOrEqual(3);
+    expect(c.trips()).toBe(1);
+  });
+
+  it("a page far from its guessed dates takes one more trip, never more", async () => {
+    // ?from= past the 60 day horizon is clamped to the horizon after the first query.
+    const c = counting();
+    const res = await app.request(`/${ORG.slug}/lesson?from=2031-01-01`, {}, c.env);
+    expect(res.status).toBe(200);
+    expect(c.trips()).toBe(2);
+  });
+
+  it("a reserved or malformed slug costs no round trip", async () => {
+    for (const path of [
+      "/b",
+      "/A_B",
+      `/${ORG.slug}/Bad_Slug`,
+      `/${ORG.slug}/Bad_Slug/book?start=1894021200`,
+    ]) {
+      const c = counting();
+      expect((await app.request(path, {}, c.env)).status, path).toBe(404);
+      expect(c.trips(), path).toBe(0);
+    }
   });
 });

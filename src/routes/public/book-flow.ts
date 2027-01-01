@@ -5,7 +5,7 @@ import { confirmHold, holdSlot } from "../../db/claims.ts";
 import { claimEffect, finishEffect, listOwedEffects, releaseEffect } from "../../db/effects.ts";
 import { newId } from "../../db/ids.ts";
 import { getOrgBySlug, type Organization } from "../../db/organizations.ts";
-import { type EngineRows, loadEngineRows } from "../../db/public.ts";
+import { type EngineRows, loadBookerPage, loadEngineRows } from "../../db/public.ts";
 import { getSessionTypeBySlug, type SessionType } from "../../db/session-types.ts";
 import { availability, type Occurrence } from "../../domain/availability.ts";
 import type { BookerValues } from "../../domain/booking-form.ts";
@@ -139,16 +139,14 @@ export async function loadSlots(
   t: Timing,
 ): Promise<Slots> {
   const lastDate = addDays(fromDate, DAYS_SHOWN - 1);
-  const fromAt = utcMidnight(fromDate) - DAY;
-  const toAt = utcMidnight(lastDate) + 2 * DAY;
   const rows = await timed(t, "db", () =>
     loadEngineRows(
       org.id,
       {
         trainerId: st.trainerId,
         sessionTypeId: st.id,
-        fromAt,
-        toAt,
+        fromAt: utcMidnight(fromDate) - DAY,
+        toAt: utcMidnight(lastDate) + 2 * DAY,
         fromDate: addDays(fromDate, -1),
         toDate: addDays(lastDate, 1),
         now,
@@ -156,15 +154,31 @@ export async function loadSlots(
       db,
     ),
   );
-  const slots = await timed(t, "avail", () => {
+  return { slots: await engineSlots(org, st, rows, fromDate, now, t), calendar: rows.calendar };
+}
+
+/**
+ * The engine over rows already loaded (PLAN 8.1) for the DAYS_SHOWN local days from `fromDate`.
+ * The rows may cover more days than that; the engine and the filter keep only these.
+ */
+export async function engineSlots(
+  org: Organization,
+  st: SessionType,
+  rows: EngineRows,
+  fromDate: string,
+  now: number,
+  t: Timing,
+): Promise<Slots["slots"]> {
+  const lastDate = addDays(fromDate, DAYS_SHOWN - 1);
+  return timed(t, "avail", () => {
     const found = availability({
       rules: rows.rules,
       overrides: rows.overrides,
       busy: rows.busy,
       occurrences: engineOccurrences(st, rows),
       sessionType: st,
-      rangeStart: fromAt,
-      rangeEnd: toAt,
+      rangeStart: utcMidnight(fromDate) - DAY,
+      rangeEnd: utcMidnight(lastDate) + 2 * DAY,
       now,
       orgTz: org.tz,
     });
@@ -176,7 +190,72 @@ export async function loadSlots(
       .map((d, i) => ({ ...d, seatsLeft: found[i]?.seatsLeft ?? 0 }))
       .filter((d) => d.date >= fromDate && d.date <= lastDate);
   });
-  return { slots, calendar: rows.calendar };
+}
+
+/** An organization's active session type with its engine rows, loaded in one D1 round trip. */
+export type Bookable = {
+  org: Organization;
+  st: SessionType;
+  rows: EngineRows;
+  /** The local dates the rows cover: [from, to]. */
+  covered: { from: string; to: string };
+};
+
+/** The UTC calendar date of an instant, 'YYYY-MM-DD'. */
+export function utcDate(t: number): string {
+  return new Date(t * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * Step 1 of the booker pages in ONE D1 round trip (C3): the organization and its active session
+ * type named by the URL's slugs, and the engine rows for the days around `guess`. The page's real
+ * first day depends on the organization's time zone, which is only known after the query, so the
+ * rows cover two more days on each side: every zone's local date is within one day of the UTC
+ * date, and the engine needs one day on each side. A slug that cannot name an organization or a
+ * session type (reserved, P6, or malformed) is not looked up.
+ */
+export async function loadBookable(
+  db: Db,
+  orgSlug: string,
+  typeSlug: string,
+  guess: string,
+  now: number,
+  t: Timing,
+): Promise<Bookable | null> {
+  if (!checkSlug(orgSlug).ok || !checkSessionSlug(typeSlug).ok) return null;
+  const from = addDays(guess, -2);
+  const to = addDays(guess, DAYS_SHOWN + 1);
+  const r = await timed(t, "db", () =>
+    loadBookerPage(
+      orgSlug,
+      typeSlug,
+      { fromAt: utcMidnight(from), toAt: utcMidnight(to) + DAY, fromDate: from, toDate: to, now },
+      db,
+    ),
+  );
+  if (!r.org || !r.sessionType) return null;
+  return { org: r.org, st: r.sessionType, rows: r.rows, covered: { from, to } };
+}
+
+/**
+ * The slots of the DAYS_SHOWN days from `fromDate`, from the rows loadBookable read when they
+ * cover those days (the usual case: no further query), else with one more round trip (a `from`
+ * clamped to today or to the horizon, far from the guess).
+ */
+export async function slotsAt(
+  db: Db,
+  b: Bookable,
+  fromDate: string,
+  now: number,
+  t: Timing,
+): Promise<Slots> {
+  const lastDate = addDays(fromDate, DAYS_SHOWN - 1);
+  const inside = addDays(fromDate, -1) >= b.covered.from && addDays(lastDate, 1) <= b.covered.to;
+  if (!inside) return loadSlots(db, b.org, b.st, fromDate, now, t);
+  return {
+    slots: await engineSlots(b.org, b.st, b.rows, fromDate, now, t),
+    calendar: b.rows.calendar,
+  };
 }
 
 export type BookDeps = {

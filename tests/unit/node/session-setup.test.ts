@@ -189,6 +189,13 @@ describe("dates, zone labels and echo", () => {
     expect(addDays("2030-02-28", 1)).toBe("2030-03-01");
   });
 
+  it("keeps working past its formatter cache (64 zones)", () => {
+    const at = Date.UTC(2030, 0, 7, 2) / 1000;
+    for (const z of Intl.supportedValuesOf("timeZone").slice(0, 80))
+      expect(localDate(at, z)).toMatch(/^2030-01-0[67]$/);
+    expect(localDate(at, "America/New_York")).toBe("2030-01-06");
+  });
+
   it("P4: abbreviations, in force on a date or generic", () => {
     expect(zoneLabel("America/New_York", "2030-01-08")).toBe("EST");
     expect(zoneLabel("America/New_York", "2030-07-08")).toBe("EDT");

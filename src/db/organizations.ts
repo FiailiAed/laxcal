@@ -27,15 +27,16 @@ export type Organization = {
   createdAt: number;
 };
 
-const COLUMNS = `id, name, theme_primary AS themePrimary, theme_bg AS themeBg,
+/** The Organization select list; src/db/public.ts reuses it for its one-batch pages. */
+export const ORG_COLUMNS = `id, name, theme_primary AS themePrimary, theme_bg AS themeBg,
   theme_text AS themeText, logo_key AS logoKey, slug, tz, cancel_cutoff_hours AS cancelCutoffHours,
   refund_rule AS refundRule, stripe_account_id AS stripeAccountId,
   stripe_charges_enabled AS stripeChargesEnabled, marketing_consent_at AS marketingConsentAt,
   created_at AS createdAt`;
 
 const queries = {
-  bySlug: `SELECT ${COLUMNS} FROM organizations WHERE slug = ?`,
-  byId: `SELECT ${COLUMNS} FROM organizations WHERE id = ?`,
+  bySlug: `SELECT ${ORG_COLUMNS} FROM organizations WHERE slug = ?`,
+  byId: `SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ?`,
   insert: `INSERT INTO organizations (id, slug, name, tz, marketing_consent_at, created_at)
     VALUES (?, ?, ?, ?, ?, ?)`,
   // WP4 security review (LOW): both inserts are conditional on the user having no membership, and

@@ -686,6 +686,30 @@ describe("AC-3.3: org A never sees org B", () => {
     expect(await at(NOW + 600)).toEqual({ seats: 1, week: ["confirmed"] });
   });
 
+  it("WP7 perf: the one-batch booker loaders resolve by slug and return only that organization", async () => {
+    const range = {
+      fromAt: FROM,
+      toAt: TO,
+      fromDate: "2030-01-01",
+      toDate: "2030-12-31",
+      now: NOW,
+    };
+    const pageA = await publicPages.loadOrgPage("iso-a", 1, db);
+    expect(pageA.org?.id).toBe(a.orgId);
+    expect(pageA.rows.length).toBeGreaterThan(0);
+    expectNothingOf(b, pageA);
+    const bookerA = await publicPages.loadBookerPage("iso-a", SESSION_SLUG, range, db);
+    expect(bookerA.sessionType?.id).toBe(a.sessionTypeId);
+    expect(bookerA.rows.seats.length).toBeGreaterThan(0);
+    expectNothingOf(b, bookerA);
+    // An unknown organization slug yields nothing at all, not another organization's rows.
+    const none = await publicPages.loadBookerPage("iso-none", SESSION_SLUG, range, db);
+    expect(none.org).toBeNull();
+    expect(none.sessionType).toBeNull();
+    expect(Object.values(none.rows).flat().filter(Boolean)).toEqual([]);
+    expect((await publicPages.loadOrgPage("iso-none", 1, db)).rows).toEqual([]);
+  });
+
   it("DM4: busy block titles only for the signed-in trainer", async () => {
     expect(
       await availability.listOwnBusyBlocks(a.orgId, a.ownerId, a.ownerId, FROM, TO, db),

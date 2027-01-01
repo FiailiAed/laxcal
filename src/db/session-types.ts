@@ -27,7 +27,8 @@ export type SessionType = {
   active: number;
 };
 
-const COLUMNS = `st.id, st.trainer_id AS trainerId, st.slug, st.name, st.minutes,
+/** The SessionType select list (alias st, locations l); src/db/public.ts reuses it. */
+export const SESSION_TYPE_COLUMNS = `st.id, st.trainer_id AS trainerId, st.slug, st.name, st.minutes,
   st.price_cents AS priceCents, st.currency, st.capacity, st.location_id AS locationId,
   l.name AS locationName, l.address AS locationAddress, st.buffer_before_min AS bufferBeforeMin,
   st.buffer_after_min AS bufferAfterMin, st.min_notice_hours AS minNoticeHours,
@@ -53,14 +54,14 @@ const queries = {
     AND NOT EXISTS (SELECT 1 FROM session_types st WHERE st.location_id = ?2)`,
   locationUsers: `SELECT name FROM session_types WHERE org_id = ? AND location_id = ?
     ORDER BY name, id LIMIT 5`,
-  active: `SELECT ${COLUMNS} ${FROM} WHERE st.org_id = ? AND st.active = 1 ORDER BY st.name, st.id`,
-  all: `SELECT ${COLUMNS} ${FROM} WHERE st.org_id = ? ORDER BY st.active DESC, st.name, st.id
+  active: `SELECT ${SESSION_TYPE_COLUMNS} ${FROM} WHERE st.org_id = ? AND st.active = 1 ORDER BY st.name, st.id`,
+  all: `SELECT ${SESSION_TYPE_COLUMNS} ${FROM} WHERE st.org_id = ? ORDER BY st.active DESC, st.name, st.id
     LIMIT ? OFFSET ?`,
-  bySlug: `SELECT ${COLUMNS} ${FROM} WHERE st.org_id = ? AND st.slug = ?`,
-  byId: `SELECT ${COLUMNS} ${FROM} WHERE st.org_id = ? AND st.id = ?`,
-  mine: `SELECT ${COLUMNS} ${FROM} WHERE st.org_id = ?1 AND st.trainer_id = ?2
+  bySlug: `SELECT ${SESSION_TYPE_COLUMNS} ${FROM} WHERE st.org_id = ? AND st.slug = ?`,
+  byId: `SELECT ${SESSION_TYPE_COLUMNS} ${FROM} WHERE st.org_id = ? AND st.id = ?`,
+  mine: `SELECT ${SESSION_TYPE_COLUMNS} ${FROM} WHERE st.org_id = ?1 AND st.trainer_id = ?2
     ORDER BY st.active DESC, st.name, st.id LIMIT ?3 OFFSET ?4`,
-  mineById: `SELECT ${COLUMNS} ${FROM} WHERE st.org_id = ?1 AND st.trainer_id = ?2 AND st.id = ?3`,
+  mineById: `SELECT ${SESSION_TYPE_COLUMNS} ${FROM} WHERE st.org_id = ?1 AND st.trainer_id = ?2 AND st.id = ?3`,
   update: `UPDATE session_types SET slug = ?4, name = ?5, minutes = ?6, price_cents = ?7,
     capacity = ?8, location_id = ?9, buffer_before_min = ?10, buffer_after_min = ?11,
     min_notice_hours = ?12, max_days_ahead = ?13,
