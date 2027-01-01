@@ -156,6 +156,7 @@ jobs:
     needs: budget
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: preview
     outputs:
       url: ${{ steps.up.outputs.url }}
@@ -188,7 +189,10 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          npx wrangler versions upload --env staging --preview-alias "pr-$PR"
+          # WP4 security review: previews run on the separate laxcal-preview Worker and database,
+          # never as versions of staging (which would inherit staging's secrets and D1).
+          npx wrangler d1 migrations apply laxcal-preview --remote --env preview
+          npx wrangler versions upload --env preview --preview-alias "pr-$PR"
           if ! URL=$(node --experimental-strip-types scripts/wrangler-output.ts preview-url "$WRANGLER_OUTPUT_FILE_PATH"); then
             echo "::error::no https preview URL ending in .workers.dev in the versions upload output"
             exit 1

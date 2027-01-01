@@ -718,8 +718,9 @@ describe("AC-4.3 and AC-4.4: /app/start creates the organization", () => {
     expect(rows.results).toEqual([{ name: "First", n: 0 }]);
   });
 
-  it("createOrganizationWithOwner returns false for a taken slug and writes nothing", async () => {
-    const { userId } = await signedIn();
+  it("createOrganizationWithOwner returns slug-taken for a taken slug and writes nothing", async () => {
+    const a = await signedIn();
+    const b = await signedIn();
     const sl = slug();
     const db = database(configured);
     const org = (id: string) => ({
@@ -730,8 +731,8 @@ describe("AC-4.3 and AC-4.4: /app/start creates the organization", () => {
       marketingConsentAt: null,
       createdAt: FIXTURE_NOW,
     });
-    expect(await createOrganizationWithOwner(org("race-a"), userId ?? "", db)).toBe(true);
-    expect(await createOrganizationWithOwner(org("race-b"), userId ?? "", db)).toBe(false);
+    expect(await createOrganizationWithOwner(org("race-a"), a.userId ?? "", db)).toBe("created");
+    expect(await createOrganizationWithOwner(org("race-b"), b.userId ?? "", db)).toBe("slug-taken");
     expect(
       await rawSql.prepare("SELECT id FROM organizations WHERE id = 'race-b'").first(),
     ).toBeNull();
@@ -739,6 +740,71 @@ describe("AC-4.3 and AC-4.4: /app/start creates the organization", () => {
       .prepare("SELECT COUNT(*) AS n FROM memberships WHERE org_id = 'race-b'")
       .first<{ n: number }>();
     expect(m?.n).toBe(0);
+  });
+
+  it("WP4 review: concurrent creates with different slugs give one user exactly one organization", async () => {
+    const { userId } = await signedIn();
+    const db = database(configured);
+    const org = (id: string) => ({
+      id,
+      slug: slug(),
+      name: id,
+      tz: "UTC",
+      marketingConsentAt: null,
+      createdAt: FIXTURE_NOW,
+    });
+    const results = await Promise.all([
+      createOrganizationWithOwner(org("dup-a"), userId ?? "", db),
+      createOrganizationWithOwner(org("dup-b"), userId ?? "", db),
+    ]);
+    expect([...results].sort()).toEqual(["created", "has-organization"]);
+    const rows = await rawSql
+      .prepare(
+        "SELECT o.id FROM organizations o JOIN memberships m ON m.org_id = o.id WHERE m.user_id = ?",
+      )
+      .bind(userId ?? "")
+      .all();
+    expect(rows.results).toHaveLength(1);
+    const orphans = await rawSql
+      .prepare("SELECT COUNT(*) AS n FROM organizations WHERE id IN ('dup-a', 'dup-b')")
+      .first<{ n: number }>();
+    expect(orphans?.n).toBe(1);
+  });
+
+  it("WP4 review: two concurrent /app/start posts with different slugs create one organization", async () => {
+    const { post, userId } = await signedIn();
+    const [a, b] = await Promise.all([
+      post({ name: "Alpha", slug: slug(), tz: "UTC" }),
+      post({ name: "Beta", slug: slug(), tz: "UTC" }),
+    ]);
+    expect([a?.status, b?.status]).toEqual([303, 303]);
+    expect([a?.headers.get("location"), b?.headers.get("location")]).toEqual(["/app", "/app"]);
+    const n = await rawSql
+      .prepare(
+        "SELECT COUNT(*) AS n FROM organizations WHERE id IN (SELECT org_id FROM memberships WHERE user_id = ?)",
+      )
+      .bind(userId ?? "")
+      .first<{ n: number }>();
+    expect(n?.n).toBe(1);
+  });
+
+  it("createOrganizationWithOwner writes nothing when the user already has an organization", async () => {
+    const { userId } = await signedIn();
+    const db = database(configured);
+    const first = {
+      id: "own-1",
+      slug: slug(),
+      name: "One",
+      tz: "UTC",
+      marketingConsentAt: null,
+      createdAt: 1,
+    };
+    const second = { ...first, id: "own-2", slug: slug(), name: "Two" };
+    expect(await createOrganizationWithOwner(first, userId ?? "", db)).toBe("created");
+    expect(await createOrganizationWithOwner(second, userId ?? "", db)).toBe("has-organization");
+    expect(
+      await rawSql.prepare("SELECT id FROM organizations WHERE id = 'own-2'").first(),
+    ).toBeNull();
   });
 
   it("createOrganizationWithOwner rethrows a failure that is not a taken slug, and rolls back", async () => {

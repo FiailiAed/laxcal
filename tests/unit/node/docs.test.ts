@@ -236,3 +236,26 @@ it("ci.yml has the ten check job names", () => {
     expect(ci, n).toContain(`name: ${n}`);
   }
 });
+
+it("the preview job deploys to the separate laxcal-preview Worker, never to staging (WP4 review)", () => {
+  const job = jobBlock(read(".github/workflows/ci.yml"), "preview");
+  expect(job).toContain("npx wrangler d1 migrations apply laxcal-preview --remote --env preview");
+  expect(job).toContain('npx wrangler versions upload --env preview --preview-alias "pr-$PR"');
+  expect(job.indexOf("npx wrangler d1 migrations apply")).toBeLessThan(
+    job.indexOf("npx wrangler versions upload"),
+  );
+  expect(job).not.toMatch(/--env\s+staging/);
+  expect(job).not.toMatch(/--env\s+production/);
+  expect(job).toMatch(/^ {4}timeout-minutes: \d+$/m);
+  // Secrets reach the step only through env:, never inside the script.
+  const script = job.split(/^ {8}run: \|$/m).at(-1) ?? "";
+  expect(script).not.toContain("secrets.");
+  // R4: forks never reach the preview job.
+  expect(job).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+});
+
+it("check 4 still compares against the staging schema", () => {
+  const job = jobBlock(read(".github/workflows/ci.yml"), "migrations");
+  expect(job).toContain("scripts/check-migrations.ts");
+  expect(job).not.toMatch(/check-migrations\.ts[^\n]*--local-only/);
+});

@@ -132,7 +132,9 @@ export function appRoutes(deps: AppDeps) {
           db,
         ),
       );
-      if (!created) {
+      // Another request for this user created an organization first: one per sign-up.
+      if (created === "has-organization") return c.redirect("/app", 303);
+      if (created === "slug-taken") {
         const taken = { slug: "That link name is taken. Choose another." };
         return html(c, () => appStartPage(c.get("nonce"), s.csrf, values, taken), 400);
       }

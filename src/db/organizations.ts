@@ -38,8 +38,16 @@ const queries = {
   byId: `SELECT ${COLUMNS} FROM organizations WHERE id = ?`,
   insert: `INSERT INTO organizations (id, slug, name, tz, marketing_consent_at, created_at)
     VALUES (?, ?, ?, ?, ?, ?)`,
+  // WP4 security review (LOW): both inserts are conditional on the user having no membership, and
+  // run in one batch (one transaction), so two concurrent /app/start posts with different slugs
+  // cannot give one user two organizations. The second insert adds the owner only if the first
+  // inserted the organization (its id is fresh, so it exists only if this batch created it).
+  insertIfNoMembership: `INSERT INTO organizations (id, slug, name, tz, marketing_consent_at, created_at)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6
+    WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE user_id = ?7)`,
   insertOwner: `INSERT INTO memberships (org_id, user_id, role, created_at)
-    VALUES (?1, ?2, 'owner', ?3)`,
+    SELECT ?1, ?2, 'owner', ?3
+    WHERE EXISTS (SELECT 1 FROM organizations WHERE id = ?1)`,
 } as const;
 
 export function getOrgBySlug(slug: string, db: Db): Promise<Organization | null> {
@@ -66,28 +74,33 @@ export async function createOrganization(org: NewOrganization, db: Db): Promise<
     .run();
 }
 
+/** What createOrganizationWithOwner did. */
+export type CreateResult = "created" | "slug-taken" | "has-organization";
+
 /**
  * AC-4.3: the organization and the creator's owner membership in one D1 batch (one transaction).
- * Returns false, writing nothing, when the slug is taken. That is decided by looking the slug up
- * again after the batch failed (the batch rolled back), not by the error text, which D1 may word
- * differently. Any other failure is rethrown.
+ * Writes nothing and returns "has-organization" when the user already belongs to an organization
+ * (decided inside the batch, so concurrent posts cannot both create one). Returns "slug-taken",
+ * writing nothing, when the slug is taken. That is decided by looking the slug up again after the
+ * batch failed (the batch rolled back), not by the error text, which D1 may word differently. Any
+ * other failure is rethrown.
  */
 export async function createOrganizationWithOwner(
   org: NewOrganization,
   ownerId: string,
   db: Db,
-): Promise<boolean> {
+): Promise<CreateResult> {
   const sql = unwrap(db);
   try {
-    await sql.batch([
+    const [inserted] = await sql.batch([
       sql
-        .prepare(queries.insert)
-        .bind(org.id, org.slug, org.name, org.tz, org.marketingConsentAt, org.createdAt),
+        .prepare(queries.insertIfNoMembership)
+        .bind(org.id, org.slug, org.name, org.tz, org.marketingConsentAt, org.createdAt, ownerId),
       sql.prepare(queries.insertOwner).bind(org.id, ownerId, org.createdAt),
     ]);
-    return true;
+    return inserted?.meta.changes === 1 ? "created" : "has-organization";
   } catch (e) {
-    if (await getOrgBySlug(org.slug, db)) return false;
+    if (await getOrgBySlug(org.slug, db)) return "slug-taken";
     throw e;
   }
 }
