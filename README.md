@@ -15,6 +15,10 @@ npx wrangler dev
 
 Then open http://localhost:8787/healthz. New to Cloudflare? Read `docs/cloudflare-primer.md`.
 
+To sign in locally, create `.dev.vars` (git-ignored) with one line, `GOOGLE_CLIENT_SECRET=` and the
+development client's secret, then open http://localhost:8787/login in Chrome or Firefox. Only
+Google test users can sign in. Without the file, sign-in answers "Sign-in is not configured."
+
 ## The ten pull request checks
 
 All are required. They run in this order (`.github/workflows/ci.yml`).

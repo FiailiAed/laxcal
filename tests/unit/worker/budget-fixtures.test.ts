@@ -40,6 +40,7 @@ import {
   WEEK_EVENTS,
 } from "../../fixtures/db/budget.ts";
 import { DAY, FIXTURE_NOW, fakeHash, fid, merge, seed } from "../../fixtures/db/core.ts";
+import { rawSql } from "../../fixtures/db/raw.ts";
 
 const db = database(env);
 const NOW = FIXTURE_NOW;
@@ -57,7 +58,10 @@ async function org(slug: string) {
 
 beforeAll(async () => {
   // All eight together: each builder uses its own key, so they coexist.
-  await seed(db, merge("all budget fixtures", ...Object.values(BUDGET_FIXTURES).map((b) => b())));
+  await seed(
+    rawSql,
+    merge("all budget fixtures", ...Object.values(BUDGET_FIXTURES).map((b) => b())),
+  );
 });
 
 describe("AC-3.4: budget fixtures", () => {
@@ -170,7 +174,7 @@ describe("bookings page rules", () => {
     const o = await org("fx-confirmed");
     const occ = fid("confirmed:occ:0");
     const add = (id: string, status: string, attention: number, hold: number | null, at: number) =>
-      db
+      rawSql
         .prepare(
           `INSERT INTO bookings (id, occurrence_id, org_id, status, booker_name, booker_email,
             manage_token_hash, hold_expires_at, price_cents_snapshot, currency, policy_snapshot_json,
@@ -188,7 +192,7 @@ describe("bookings page rules", () => {
           attention ? "refund failed" : null,
           at,
         );
-    await db.batch([
+    await rawSql.batch([
       // Oldest of all, so only needs_attention can put it first.
       add(fid("late:expired"), "expired", 1, null, NOW - 30 * DAY),
       add(fid("late:held"), "held", 1, NOW - 10, NOW - 29 * DAY),

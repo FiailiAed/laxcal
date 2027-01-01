@@ -1,7 +1,8 @@
 // Copyright 1822 LACROSSE LLC
 // occurrences and slot_claims as read by the availability engine (PLAN 8.1). Writes belong to the
 // claim batch (PLAN 8.2, WP7). Every function takes orgId first (SEC4).
-import type { Sql } from "../platform/sql.ts";
+import type { Db } from "../platform/sql.ts";
+import { unwrap } from "./handle.ts";
 import { live } from "./live.ts";
 
 export const UNSCOPED = [] as const;
@@ -48,10 +49,10 @@ export async function listOccurrenceSeats(
   fromAt: number,
   toAt: number,
   now: number,
-  db: Sql,
+  db: Db,
 ): Promise<OccurrenceSeats[]> {
   return (
-    await db
+    await unwrap(db)
       .prepare(queries.seats)
       .bind(orgId, sessionTypeId, fromAt, toAt, now)
       .all<OccurrenceSeats>()
@@ -65,10 +66,13 @@ export async function listLiveClaims(
   fromAt: number,
   toAt: number,
   now: number,
-  db: Sql,
+  db: Db,
 ): Promise<LiveClaim[]> {
   return (
-    await db.prepare(queries.claims).bind(orgId, trainerId, fromAt, toAt, now).all<LiveClaim>()
+    await unwrap(db)
+      .prepare(queries.claims)
+      .bind(orgId, trainerId, fromAt, toAt, now)
+      .all<LiveClaim>()
   ).results;
 }
 

@@ -21,6 +21,10 @@ export function contentSecurityPolicy(nonce: string): string {
     `style-src 'nonce-${nonce}'`,
     `script-src 'nonce-${nonce}'`,
     // The three below do not fall back to default-src, so each is set.
+    // WP4: form-action stays 'self'. Chrome also applies form-action to the redirects that follow
+    // a form POST, so a POST that redirected to accounts.google.com would be blocked. Sign-in is
+    // therefore started by a plain link (GET /auth/google/start, 303 to Google), which form-action
+    // does not govern, and every LAXCAL form posts to and redirects within its own origin.
     "form-action 'self'",
     "base-uri 'none'",
     "frame-ancestors 'none'",

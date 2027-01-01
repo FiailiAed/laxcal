@@ -5,7 +5,8 @@
 // These tables belong to a trainer, not an organization: a trainer's hours and calendars are the
 // same in every organization they work for, and so is their busy time. Every function still takes
 // orgId first (SEC4) and returns nothing unless the trainer is a member of that organization.
-import type { Sql } from "../platform/sql.ts";
+import type { Db } from "../platform/sql.ts";
+import { unwrap } from "./handle.ts";
 
 export const UNSCOPED = [] as const;
 
@@ -68,8 +69,9 @@ const queries = {
       (SELECT 1 FROM memberships m WHERE m.org_id = ?8 AND m.user_id = ?2)`,
 } as const;
 
-export async function listRules(orgId: string, trainerId: string, db: Sql): Promise<Rule[]> {
-  return (await db.prepare(queries.rules).bind(orgId, trainerId, trainerId).all<Rule>()).results;
+export async function listRules(orgId: string, trainerId: string, db: Db): Promise<Rule[]> {
+  return (await unwrap(db).prepare(queries.rules).bind(orgId, trainerId, trainerId).all<Rule>())
+    .results;
 }
 
 /** Overrides with local_date in [fromDate, toDate], both 'YYYY-MM-DD'. */
@@ -78,10 +80,10 @@ export async function listOverrides(
   trainerId: string,
   fromDate: string,
   toDate: string,
-  db: Sql,
+  db: Db,
 ): Promise<Override[]> {
   return (
-    await db
+    await unwrap(db)
       .prepare(queries.overrides)
       .bind(orgId, trainerId, trainerId, fromDate, toDate)
       .all<Override>()
@@ -94,10 +96,10 @@ export async function listBusyIntervals(
   trainerId: string,
   fromAt: number,
   toAt: number,
-  db: Sql,
+  db: Db,
 ): Promise<BusyInterval[]> {
   return (
-    await db
+    await unwrap(db)
       .prepare(queries.busy)
       .bind(orgId, trainerId, trainerId, fromAt, toAt)
       .all<BusyInterval>()
@@ -115,11 +117,11 @@ export async function listOwnBusyBlocks(
   signedInUserId: string,
   fromAt: number,
   toAt: number,
-  db: Sql,
+  db: Db,
 ): Promise<OwnBusyBlock[]> {
   if (signedInUserId !== trainerId) return [];
   return (
-    await db
+    await unwrap(db)
       .prepare(queries.ownBusy)
       .bind(orgId, trainerId, trainerId, fromAt, toAt)
       .all<OwnBusyBlock>()
@@ -131,9 +133,9 @@ export async function createRule(
   orgId: string,
   trainerId: string,
   rule: Rule & { createdAt: number },
-  db: Sql,
+  db: Db,
 ): Promise<boolean> {
-  const res = await db
+  const res = await unwrap(db)
     .prepare(queries.insertRule)
     .bind(
       rule.id,
@@ -156,9 +158,9 @@ export async function createOverride(
   orgId: string,
   trainerId: string,
   o: Override & { createdAt: number },
-  db: Sql,
+  db: Db,
 ): Promise<boolean> {
-  const res = await db
+  const res = await unwrap(db)
     .prepare(queries.insertOverride)
     .bind(o.id, trainerId, o.localDate, o.startLocal, o.endLocal, o.kind, o.createdAt, orgId)
     .run();

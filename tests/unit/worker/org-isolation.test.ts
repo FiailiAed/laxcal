@@ -13,10 +13,12 @@ import * as health from "../../../src/db/health.ts";
 import * as occurrences from "../../../src/db/occurrences.ts";
 import * as organizations from "../../../src/db/organizations.ts";
 import * as sessionTypes from "../../../src/db/session-types.ts";
+import * as sessions from "../../../src/db/sessions.ts";
 import * as users from "../../../src/db/users.ts";
 import { database } from "../../../src/platform/database.ts";
 import { DAY, FIXTURE_NOW, seed } from "../../fixtures/db/core.ts";
 import { isolationFixture, SESSION_SLUG, SHARED_TRAINER } from "../../fixtures/db/isolation.ts";
+import { rawSql } from "../../fixtures/db/raw.ts";
 
 const db = database(env);
 const { a, b, fixture } = isolationFixture();
@@ -28,7 +30,7 @@ let n = 0;
 const nid = () => `isotest${n++}`;
 
 beforeAll(async () => {
-  await seed(db, fixture);
+  await seed(rawSql, fixture);
 });
 
 type Case = {
@@ -208,6 +210,7 @@ const MODULES = {
   health,
   occurrences,
   organizations,
+  sessions,
   sessionTypes,
   users,
 };
@@ -238,7 +241,7 @@ describe("AC-3.3: org A never sees org B", () => {
   it("the fixture has a row for each organization in every table with org_id", async () => {
     for (const t of ["memberships", "locations", "session_types", "bookings", "events"]) {
       for (const org of [a, b]) {
-        const row = await db
+        const row = await rawSql
           .prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE org_id = ?`)
           .bind(org.orgId)
           .first<{ n: number }>();

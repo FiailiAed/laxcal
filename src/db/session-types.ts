@@ -1,6 +1,7 @@
 // Copyright 1822 LACROSSE LLC
 // locations, session_types. Every function takes orgId first and filters by it (SEC4).
-import type { Sql } from "../platform/sql.ts";
+import type { Db } from "../platform/sql.ts";
+import { unwrap } from "./handle.ts";
 
 export const UNSCOPED = [] as const;
 
@@ -57,48 +58,50 @@ const queries = {
 export type Page = { limit: number; offset: number };
 
 /** GET /app/sessions: locations of the organization. */
-export async function listLocations(orgId: string, page: Page, db: Sql): Promise<Location[]> {
-  return (await db.prepare(queries.locations).bind(orgId, page.limit, page.offset).all<Location>())
-    .results;
+export async function listLocations(orgId: string, page: Page, db: Db): Promise<Location[]> {
+  return (
+    await unwrap(db).prepare(queries.locations).bind(orgId, page.limit, page.offset).all<Location>()
+  ).results;
 }
 
-export function getLocation(orgId: string, locationId: string, db: Sql): Promise<Location | null> {
-  return db.prepare(queries.location).bind(orgId, locationId).first<Location>();
+export function getLocation(orgId: string, locationId: string, db: Db): Promise<Location | null> {
+  return unwrap(db).prepare(queries.location).bind(orgId, locationId).first<Location>();
 }
 
 export async function createLocation(
   orgId: string,
   location: { id: string; name: string; address: string | null; createdAt: number },
-  db: Sql,
+  db: Db,
 ): Promise<void> {
-  await db
+  await unwrap(db)
     .prepare(queries.insertLocation)
     .bind(location.id, orgId, location.name, location.address, location.createdAt)
     .run();
 }
 
 /** GET /{org}: active session types by name. */
-export async function listActiveSessionTypes(orgId: string, db: Sql): Promise<SessionType[]> {
-  return (await db.prepare(queries.active).bind(orgId).all<SessionType>()).results;
+export async function listActiveSessionTypes(orgId: string, db: Db): Promise<SessionType[]> {
+  return (await unwrap(db).prepare(queries.active).bind(orgId).all<SessionType>()).results;
 }
 
 /** GET /app/sessions: all session types, active first. */
-export async function listSessionTypes(orgId: string, page: Page, db: Sql): Promise<SessionType[]> {
-  return (await db.prepare(queries.all).bind(orgId, page.limit, page.offset).all<SessionType>())
-    .results;
+export async function listSessionTypes(orgId: string, page: Page, db: Db): Promise<SessionType[]> {
+  return (
+    await unwrap(db).prepare(queries.all).bind(orgId, page.limit, page.offset).all<SessionType>()
+  ).results;
 }
 
 /** GET /{org}/{session}: one session type by its slug. */
 export function getSessionTypeBySlug(
   orgId: string,
   slug: string,
-  db: Sql,
+  db: Db,
 ): Promise<SessionType | null> {
-  return db.prepare(queries.bySlug).bind(orgId, slug).first<SessionType>();
+  return unwrap(db).prepare(queries.bySlug).bind(orgId, slug).first<SessionType>();
 }
 
-export function getSessionType(orgId: string, id: string, db: Sql): Promise<SessionType | null> {
-  return db.prepare(queries.byId).bind(orgId, id).first<SessionType>();
+export function getSessionType(orgId: string, id: string, db: Db): Promise<SessionType | null> {
+  return unwrap(db).prepare(queries.byId).bind(orgId, id).first<SessionType>();
 }
 
 export type NewSessionType = {
@@ -126,9 +129,9 @@ export type NewSessionType = {
 export async function createSessionType(
   orgId: string,
   s: NewSessionType,
-  db: Sql,
+  db: Db,
 ): Promise<boolean> {
-  const res = await db
+  const res = await unwrap(db)
     .prepare(queries.insert)
     .bind(
       s.id,

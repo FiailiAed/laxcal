@@ -1,11 +1,10 @@
 // Copyright 1822 LACROSSE LLC
 // AC-3.1: 0001_init.sql creates PLAN section 7 exactly (plus `created_at` where the listing omits it,
 // per the section 7 convention), with its constraints, on the real local D1.
-import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { database } from "../../../src/platform/database.ts";
+import { rawSql } from "../../fixtures/db/raw.ts";
 
-const db = database(env);
+const db = rawSql;
 
 // PLAN section 7, column for column. `+created_at` marks the convention additions.
 const SECTION_7: Record<string, string[]> = {
