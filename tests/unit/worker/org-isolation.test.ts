@@ -508,9 +508,16 @@ function holdRequest(sessionTypeId: string, trainerId: string): claims.HoldReque
     currency: "usd",
     policyJson: "{}",
     networkHash: id.padEnd(64, "f"),
+    wideNetworkHash: id.padEnd(64, "e"),
     now: NOW,
     holdExpiresAt: NOW + 600,
-    limits: { perNetworkPerHour: 10, liveHoldsPerEmail: 2, windowSeconds: 3600 },
+    limits: {
+      perNetworkPerHour: 10,
+      perWideNetworkPerHour: 30,
+      liveHoldsPerEmail: 2,
+      upcomingPerEmail: 100,
+      windowSeconds: 3600,
+    },
   };
 }
 

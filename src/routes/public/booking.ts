@@ -8,6 +8,7 @@ import type { Organization } from "../../db/organizations.ts";
 import { listBookableTypes } from "../../db/public.ts";
 import type { SessionType } from "../../db/session-types.ts";
 import { checkBooker, echo, FIELDS, type FieldName } from "../../domain/booking-form.ts";
+import { UPCOMING_PER_EMAIL } from "../../domain/claim.ts";
 import { WP7_HANDLERS } from "../../domain/effects.ts";
 import { addDays, localDate } from "../../domain/session-setup.ts";
 import { describeInstant, isDate, longWhen, monthDay } from "../../domain/time.ts";
@@ -15,7 +16,7 @@ import type { AppDeps, AppEnv } from "../../platform/context.ts";
 import { sha256Hex } from "../../platform/crypto.ts";
 import { database } from "../../platform/database.ts";
 import { checkFormToken, crossSite, issueFormToken } from "../../platform/form-token.ts";
-import { clientIp, networkHash, usableKey } from "../../platform/rate-limit.ts";
+import { clientIp, networkHashes, usableKey } from "../../platform/rate-limit.ts";
 import { noCalendar } from "../../providers/calendar/index.ts";
 import { type BookForm, bookPage } from "../../views/pages/public-book.tsx";
 import { bookingPage } from "../../views/pages/public-booking.tsx";
@@ -45,8 +46,10 @@ const MESSAGES = {
   closed: "Online booking is not available right now. Try again later.",
   calendar: "We could not check the trainer's calendar. Try again in a few minutes.",
   network: "Too many bookings were made from your network in the last hour. Try again later.",
+  wide: "Too many bookings were made from your internet provider's network in the last hour. Try again later.",
   email:
     "This email address already has 2 bookings waiting to be finished. Finish or wait for those first.",
+  upcoming: `This email address already has ${UPCOMING_PER_EMAIL} upcoming bookings with this organization. Contact the organization to book more.`,
   retry: "Your booking was not sent. Check your details and try again.",
 } as const;
 
@@ -137,7 +140,8 @@ export function bookingRoutes(deps: AppDeps) {
     extra: { form?: BookForm; notice?: string; status?: Status } = {},
   ): Promise<Response> {
     const key = c.env.FORM_TOKEN_KEY;
-    if (!usableKey(key) || !usableKey(c.env.RATE_LIMIT_KEY)) {
+    const host = new URL(c.req.url).hostname;
+    if (!usableKey(key, host) || !usableKey(c.env.RATE_LIMIT_KEY, host)) {
       return timeList(c, t, org, st, fromOf(org, st, startAt), MESSAGES.closed, 503);
     }
     const token = await issueFormToken(
@@ -279,7 +283,8 @@ export function bookingRoutes(deps: AppDeps) {
 
         const formKey = c.env.FORM_TOKEN_KEY;
         const rateKey = c.env.RATE_LIMIT_KEY;
-        if (!usableKey(formKey) || !usableKey(rateKey)) {
+        const host = new URL(c.req.url).hostname;
+        if (!usableKey(formKey, host) || !usableKey(rateKey, host)) {
           return timeList(c, t, org, st, fromOf(org, st, startAt), MESSAGES.closed, 503);
         }
         const binding = { orgId: org.id, sessionTypeId: st.id, startAt };
@@ -311,7 +316,7 @@ export function bookingRoutes(deps: AppDeps) {
         const check = await offered(c, t, org, st, startAt);
         if (!check.slot) return timeList(c, t, org, st, check.from, MESSAGES.gone, 409);
 
-        const hash = await networkHash(
+        const networks = await networkHashes(
           rateKey,
           clientIp((n) => c.req.header(n)),
         );
@@ -322,7 +327,7 @@ export function bookingRoutes(deps: AppDeps) {
           st,
           startAt,
           checked.value,
-          hash,
+          networks,
           check.calendar,
           t,
         );
@@ -347,8 +352,16 @@ export function bookingRoutes(deps: AppDeps) {
               notice: MESSAGES.network,
               status: 429,
             });
+          case "wide-network-limit":
+            return bookForm(c, t, org, st, startAt, { form, notice: MESSAGES.wide, status: 429 });
           case "email-limit":
             return bookForm(c, t, org, st, startAt, { form, notice: MESSAGES.email, status: 429 });
+          case "email-upcoming-limit":
+            return bookForm(c, t, org, st, startAt, {
+              form,
+              notice: MESSAGES.upcoming,
+              status: 429,
+            });
         }
       })
   );

@@ -1,5 +1,5 @@
 # Copy to .dev.vars (git-ignored) for `wrangler dev` and scripts/trace-booking.ts.
 # WP7 booking keys: local-only values, not secrets. Staging and preview use Worker secrets.
-RATE_LIMIT_KEY=not-a-secret-not-a-secret
-FORM_TOKEN_KEY=not-a-secret-not-a-secret
+RATE_LIMIT_KEY=not-a-secret-not-a-secret-not-a-secret
+FORM_TOKEN_KEY=not-a-secret-not-a-secret-not-a-secret
 # For sign-in, add GOOGLE_CLIENT_SECRET= with the development client's secret (see README.md).

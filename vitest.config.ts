@@ -17,8 +17,8 @@ const wantsPerf = argv.some(
 // WP7: the two booking keys, with the same test-only values as .dev.vars.example. On staging and
 // preview they are Worker secrets.
 const DEV_KEYS = {
-  RATE_LIMIT_KEY: "not-a-secret-not-a-secret", // gitleaks:allow
-  FORM_TOKEN_KEY: "not-a-secret-not-a-secret", // gitleaks:allow
+  RATE_LIMIT_KEY: "not-a-secret-not-a-secret-not-a-secret", // gitleaks:allow
+  FORM_TOKEN_KEY: "not-a-secret-not-a-secret-not-a-secret", // gitleaks:allow
 };
 
 export default defineConfig(async () => {

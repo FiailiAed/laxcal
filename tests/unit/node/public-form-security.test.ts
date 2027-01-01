@@ -8,7 +8,14 @@ import {
   FORM_TOKEN_SECONDS,
   issueFormToken,
 } from "../../../src/platform/form-token.ts";
-import { clientIp, networkHash, networkOf, usableKey } from "../../../src/platform/rate-limit.ts";
+import {
+  clientIp,
+  DEV_PLACEHOLDER_KEY,
+  networkHashes,
+  networkOf,
+  usableKey,
+  wideNetworkOf,
+} from "../../../src/platform/rate-limit.ts";
 
 const KEY = "test-key-0123456789abcdef"; // gitleaks:allow (test value, not a secret)
 const B = { orgId: "org1", sessionTypeId: "st1", startAt: 1_894_021_200 };
@@ -70,7 +77,12 @@ describe("SEC5: the client network", () => {
     expect(networkOf("2001:DB8:1:2::9")).toBe("2001:db8:1:2::/64");
     expect(networkOf("2001:db8::")).toBe("2001:db8:0:0::/64");
     expect(networkOf("::1")).toBe("0:0:0:0::/64");
-    expect(networkOf("::ffff:192.0.2.1")).toBe("0:0:0:0::/64");
+    // L2: an IPv4-mapped IPv6 address is the IPv4 address, in both its forms.
+    expect(networkOf("::ffff:192.0.2.1")).toBe("192.0.2.1");
+    expect(networkOf("::FFFF:c000:201")).toBe("192.0.2.1");
+    expect(networkOf("0:0:0:0:0:ffff:c000:201")).toBe("192.0.2.1");
+    // Not mapped: ::ffff in another position, or a non-zero prefix.
+    expect(networkOf("1::ffff:c000:201")).toBe("1:0:0:0::/64");
     expect(networkOf("64:ff9b:1:2::192.0.2.1")).toBe("64:ff9b:1:2::/64");
     // Not addresses: used as they are (they share one bucket each).
     for (const odd of [
@@ -84,18 +96,42 @@ describe("SEC5: the client network", () => {
       expect(networkOf(odd)).toBe(odd);
   });
 
-  it("is stored only as an HMAC under the key", async () => {
-    const a = await networkHash(KEY, "2001:db8:1:2::1");
-    expect(a).toMatch(/^[0-9a-f]{64}$/);
-    expect(a).not.toContain("2001");
-    expect(await networkHash(KEY, "2001:db8:1:2::ffff")).toBe(a);
-    expect(await networkHash(KEY, "2001:db8:1:3::1")).not.toBe(a);
-    expect(await networkHash("another-key-0123456789", "2001:db8:1:2::1")).not.toBe(a); // gitleaks:allow
+  it("the wide network is the /48 of an IPv6 address; an IPv4 address stays its own", () => {
+    expect(wideNetworkOf("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1::/48");
+    expect(wideNetworkOf("2001:db8:1:ffff::1")).toBe("2001:db8:1::/48");
+    expect(wideNetworkOf("192.0.2.1")).toBe("192.0.2.1");
+    expect(wideNetworkOf("::ffff:192.0.2.1")).toBe("192.0.2.1");
+    expect(wideNetworkOf("unknown")).toBe("unknown");
   });
 
-  it("keys shorter than 16 characters count as missing", () => {
-    expect(usableKey(undefined)).toBe(false);
-    expect(usableKey("short")).toBe(false);
-    expect(usableKey(KEY)).toBe(true);
+  it("both are stored only as HMACs under the key, and differ from each other", async () => {
+    const a = await networkHashes(KEY, "2001:db8:1:2::1");
+    expect(a.narrow).toMatch(/^[0-9a-f]{64}$/);
+    expect(a.wide).toMatch(/^[0-9a-f]{64}$/);
+    expect(a.narrow).not.toBe(a.wide);
+    expect(`${a.narrow}${a.wide}`).not.toContain("2001");
+    expect(await networkHashes(KEY, "2001:db8:1:2::ffff")).toEqual(a);
+    const other64 = await networkHashes(KEY, "2001:db8:1:3::1");
+    expect(other64.narrow).not.toBe(a.narrow);
+    expect(other64.wide).toBe(a.wide); // same /48
+    expect((await networkHashes("another-key-0123456789", "2001:db8:1:2::1")).narrow).not.toBe(
+      a.narrow,
+    ); // gitleaks:allow
+  });
+
+  it("L5: keys under 32 characters are missing; the public placeholder works only locally", () => {
+    const real = "k".repeat(43);
+    expect(usableKey(undefined, "laxcal.co")).toBe(false);
+    expect(usableKey("k".repeat(31), "localhost")).toBe(false);
+    expect(usableKey(real, "laxcal.co")).toBe(true);
+    expect(DEV_PLACEHOLDER_KEY.length).toBeGreaterThanOrEqual(32);
+    for (const host of ["localhost", "127.0.0.1", "[::1]"])
+      expect(usableKey(DEV_PLACEHOLDER_KEY, host)).toBe(true);
+    for (const host of [
+      "laxcal.co",
+      "laxcal-staging.1822-lacrosse.workers.dev",
+      "localhost.evil.example",
+    ])
+      expect(usableKey(DEV_PLACEHOLDER_KEY, host)).toBe(false);
   });
 });

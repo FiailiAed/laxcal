@@ -42,16 +42,26 @@ export type HoldRequest = {
   policyJson: string;
   /** HMAC of the client network (src/platform/rate-limit.ts). */
   networkHash: string;
+  /** HMAC of the client's wide network (IPv6 /48, or the IPv4 address). */
+  wideNetworkHash: string;
   now: number;
   holdExpiresAt: number;
-  limits: { perNetworkPerHour: number; liveHoldsPerEmail: number; windowSeconds: number };
+  limits: {
+    perNetworkPerHour: number;
+    perWideNetworkPerHour: number;
+    liveHoldsPerEmail: number;
+    upcomingPerEmail: number;
+    windowSeconds: number;
+  };
 };
 
 export type HoldResult =
   | { status: "held" }
   | { status: "taken" }
   | { status: "network-limit" }
-  | { status: "email-limit" };
+  | { status: "wide-network-limit" }
+  | { status: "email-limit" }
+  | { status: "email-upcoming-limit" };
 
 const queries = {
   // SEC5 retention: the rate log keeps only the current window.
@@ -80,9 +90,14 @@ const queries = {
       AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.occurrence_id = o.id AND ${live("b", 4)})
       AND NOT EXISTS (SELECT 1 FROM slot_claims s
         WHERE s.trainer_id = ?1 AND s.cell_start = j.value AND s.occurrence_id = o.id)`,
-  // (d) The booking, held for 10 minutes, only while: live bookings < capacity (I2), this email
-  // has fewer than 2 live holds, and this network made fewer than 10 holds in the last hour
-  // (SEC5). ?12 is now.
+  // (d) The booking, held for 10 minutes, only while (SEC5, all counted inside the batch):
+  //   - live bookings < capacity (I2);
+  //   - this email has fewer than ?16 live holds in this organization;
+  //   - this email has fewer than ?22 upcoming bookings in this organization: live holds plus
+  //     confirmed bookings whose session starts after now (a free booking confirms at once);
+  //   - this network (/64 or IPv4) made fewer than ?19 holds in the last hour;
+  //   - this wide network (/48 or IPv4) made fewer than ?21 holds in the last hour.
+  // ?12 is now.
   booking: `INSERT INTO bookings (id, occurrence_id, org_id, status, booker_name, booker_email,
     booker_phone, athlete_first_name, manage_token_hash, hold_expires_at, price_cents_snapshot,
     currency, policy_snapshot_json, created_at)
@@ -91,13 +106,19 @@ const queries = {
     WHERE o.session_type_id = ?13 AND o.trainer_id = ?14 AND o.start_at = ?15
       AND (SELECT COUNT(*) FROM bookings b WHERE b.occurrence_id = o.id AND ${live("b", 12)})
         < o.capacity
-      AND (SELECT COUNT(*) FROM bookings b
-        WHERE b.booker_email = ?4 AND b.status = 'held' AND b.hold_expires_at > ?12) < ?16
+      AND (SELECT COUNT(*) FROM bookings b WHERE b.org_id = ?2 AND b.booker_email = ?4
+        AND b.status = 'held' AND b.hold_expires_at > ?12) < ?16
+      AND (SELECT COUNT(*) FROM bookings b JOIN occurrences bo ON bo.id = b.occurrence_id
+        WHERE b.org_id = ?2 AND b.booker_email = ?4
+          AND ((b.status = 'held' AND b.hold_expires_at > ?12)
+            OR (b.status = 'confirmed' AND bo.start_at > ?12))) < ?22
       AND (SELECT COUNT(*) FROM hold_rate_log r WHERE r.ip_hash = ?17 AND r.created_at > ?18)
-        < ?19`,
+        < ?19
+      AND (SELECT COUNT(*) FROM hold_rate_log r WHERE r.wide_hash = ?20 AND r.created_at > ?18)
+        < ?21`,
   // SEC5: count this hold against the network, only if (d) inserted it.
-  rate: `INSERT INTO hold_rate_log (booking_id, ip_hash, created_at)
-    SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM bookings WHERE id = ?1)`,
+  rate: `INSERT INTO hold_rate_log (booking_id, ip_hash, wide_hash, created_at)
+    SELECT ?1, ?2, ?4, ?3 WHERE EXISTS (SELECT 1 FROM bookings WHERE id = ?1)`,
   // Step 4, "if step d inserted 0 rows, write nothing": when the booking is absent, insert a row
   // that breaks slot_claims' CHECK (cell_start % 900 = 0). The failing statement rolls back the
   // whole batch, occurrence and cells included. It never inserts anything that stays.
@@ -106,8 +127,13 @@ const queries = {
     WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE id = ?2)`,
   // After an aborted batch: which limit, if any, stopped it.
   networkCount: `SELECT COUNT(*) AS n FROM hold_rate_log WHERE ip_hash = ?1 AND created_at > ?2`,
+  wideCount: `SELECT COUNT(*) AS n FROM hold_rate_log WHERE wide_hash = ?1 AND created_at > ?2`,
   emailCount: `SELECT COUNT(*) AS n FROM bookings
-    WHERE booker_email = ?1 AND status = 'held' AND hold_expires_at > ?2`,
+    WHERE org_id = ?3 AND booker_email = ?1 AND status = 'held' AND hold_expires_at > ?2`,
+  upcomingCount: `SELECT COUNT(*) AS n FROM bookings b JOIN occurrences o ON o.id = b.occurrence_id
+    WHERE b.org_id = ?3 AND b.booker_email = ?1
+      AND ((b.status = 'held' AND b.hold_expires_at > ?2)
+        OR (b.status = 'confirmed' AND o.start_at > ?2))`,
   // 8.3 row "held / free session": held -> confirmed, only while the hold is live.
   confirm: `UPDATE bookings SET status = 'confirmed', confirmed_at = ?3
     WHERE id = ?2 AND org_id = ?1 AND status = 'held' AND hold_expires_at > ?3`,
@@ -162,8 +188,11 @@ export async function holdSlot(orgId: string, r: HoldRequest, db: Db): Promise<H
           r.networkHash,
           since,
           r.limits.perNetworkPerHour,
+          r.wideNetworkHash,
+          r.limits.perWideNetworkPerHour,
+          r.limits.upcomingPerEmail,
         ),
-      sql.prepare(queries.rate).bind(r.bookingId, r.networkHash, r.now),
+      sql.prepare(queries.rate).bind(r.bookingId, r.networkHash, r.now, r.wideNetworkHash),
       sql.prepare(queries.abortUnlessBooked).bind(r.trainerId, r.bookingId),
     ]);
     return { status: "held" };
@@ -174,14 +203,18 @@ export async function holdSlot(orgId: string, r: HoldRequest, db: Db): Promise<H
     // way, so nothing was written.
     if (!isConstraintError(e)) throw e;
     // Tell the booker why.
-    const [net, mail] = await sql.batch([
+    const [net, mail, wide, upcoming] = await sql.batch([
       sql.prepare(queries.networkCount).bind(r.networkHash, since),
-      sql.prepare(queries.emailCount).bind(b.email, r.now),
+      sql.prepare(queries.emailCount).bind(b.email, r.now, orgId),
+      sql.prepare(queries.wideCount).bind(r.wideNetworkHash, since),
+      sql.prepare(queries.upcomingCount).bind(b.email, r.now, orgId),
     ]);
     const count = (x: { results?: unknown[] } | undefined) =>
       ((x?.results?.[0] as { n?: number } | undefined)?.n ?? 0) as number;
     if (count(net) >= r.limits.perNetworkPerHour) return { status: "network-limit" };
+    if (count(wide) >= r.limits.perWideNetworkPerHour) return { status: "wide-network-limit" };
     if (count(mail) >= r.limits.liveHoldsPerEmail) return { status: "email-limit" };
+    if (count(upcoming) >= r.limits.upcomingPerEmail) return { status: "email-upcoming-limit" };
     return { status: "taken" };
   }
 }

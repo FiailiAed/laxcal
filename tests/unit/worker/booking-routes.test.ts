@@ -61,7 +61,7 @@ function signed(type: string, startAt: number): Promise<string> {
   return issueFormToken(
     key,
     { orgId: ORG.orgId, sessionTypeId: ORG.typeIds[type] ?? "", startAt },
-    NOW,
+    clock,
   );
 }
 
@@ -536,6 +536,96 @@ describe("AC-7.5 SEC5: rate limits", () => {
     } finally {
       clock = NOW;
     }
+  });
+});
+
+describe("WP7 security review M1: free slots cannot all be taken by one person", () => {
+  it("attack 1: one /48 across many /64s is capped at 30 holds an hour (the 31st is refused)", async () => {
+    const start = TUESDAY_9AM + 13 * DAY;
+    for (let i = 0; i < 30; i++) {
+      const res = await post("clinic", start, { ip: `2001:db8:77:${i.toString(16)}::1` });
+      expect(res.status, `hold ${i + 1}`).toBe(303);
+    }
+    const res = await post("clinic", start, { ip: "2001:db8:77:ff::1" });
+    expect(res.status).toBe(429);
+    expect(await res.text()).toContain("from your internet provider&#39;s network");
+    // Another /48 is not affected.
+    expect((await post("clinic", start, { ip: "2001:db8:78::1" })).status).toBe(303);
+  });
+
+  it("attack 2: one email across many networks is capped at 4 upcoming bookings per organization", async () => {
+    const email = "grabber@example.com";
+    const base = TUESDAY_9AM + 14 * DAY;
+    for (let i = 0; i < 4; i++) {
+      const res = await post("lesson", base + i * 3600, { booker: { email } });
+      expect(res.status, `booking ${i + 1}`).toBe(303);
+    }
+    const fifth = await post("lesson", base + 4 * 3600, {
+      booker: { email: "Grabber@Example.com" },
+    });
+    expect(fifth.status).toBe(429);
+    expect(await fifth.text()).toContain("already has 4 upcoming bookings with this organization");
+    // L6: scoped by organization: the same email can book with another one.
+    const other = `/${MANY.slug}/t00/book`;
+    const at = base + 5 * 3600;
+    const token = /name="_token" value="([^"]+)"/.exec(
+      await (await get(`${other}?start=${at}`)).text(),
+    )?.[1];
+    const res = await app.request(
+      other,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "CF-Connecting-IP": nextIp(),
+        },
+        body: new URLSearchParams({
+          start: String(at),
+          _token: token ?? "",
+          name: "Grabber",
+          email,
+          phone: "",
+          athlete: "Sam",
+          website: "",
+        }),
+      },
+      env,
+    );
+    expect(res.status).toBe(303);
+  });
+
+  it("past sessions do not count towards the 4", async () => {
+    // The 4 bookings above start on day 14; once they are over, the same email may book again.
+    const email = "grabber@example.com";
+    const later = TUESDAY_9AM + 15 * DAY;
+    clock = NOW + 16 * DAY; // every session of attack 2 has started
+    try {
+      const token = await signed("lesson", later + 3600);
+      const res = await post("lesson", later + 3600, { booker: { email }, token });
+      expect(res.status).toBe(303);
+    } finally {
+      clock = NOW;
+    }
+  });
+});
+
+describe("WP7 security review L5: the public placeholder key is refused outside localhost", () => {
+  const at = TUESDAY_9AM + 16 * DAY;
+
+  it("a deployed Worker with the placeholder keys closes booking", async () => {
+    const res = await app.request(`https://laxcal.co/${ORG.slug}/lesson/book?start=${at}`, {}, env);
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain("Online booking is not available right now.");
+  });
+
+  it("a real-length key works on any host; a short one does not", async () => {
+    const real = { ...env, RATE_LIMIT_KEY: "r".repeat(43), FORM_TOKEN_KEY: "f".repeat(43) };
+    const ok = await app.request(`https://laxcal.co/${ORG.slug}/lesson/book?start=${at}`, {}, real);
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toContain('name="_token"');
+    const short = { ...env, RATE_LIMIT_KEY: "r".repeat(31), FORM_TOKEN_KEY: "f".repeat(43) };
+    const no = await app.request(`/${ORG.slug}/lesson/book?start=${at}`, {}, short);
+    expect(no.status).toBe(503);
   });
 });
 

@@ -27,10 +27,36 @@ export type BookerResult =
   | { ok: false; errors: BookerErrors }
   | { ok: false; honeypot: true };
 
-/** Collapses runs of whitespace and trims. */
+/** NFC-normalizes (so one letter is stored one way), collapses runs of whitespace and trims. */
 function clean(s: string): string {
-  return s.replace(/\s+/g, " ").trim();
+  return s.normalize("NFC").replace(/\s+/g, " ").trim();
 }
+
+/**
+ * Control and format characters (Unicode Cc and Cf): bidi overrides, zero-width characters and
+ * the like, which can disguise a name in an email or the trainer's list (WP7 security review L4).
+ * Whitespace is already collapsed to spaces by clean().
+ */
+const HIDDEN = /[\p{Cc}\p{Cf}]/u;
+
+/**
+ * One @, a dot in the domain, and none of < > " ( ) , ; : [ ] \ or whitespace anywhere, and no
+ * two dots in a row (WP7 security review L4). Stricter than RFC 5322 on purpose: such addresses
+ * are legal but rare, and they are how header and display tricks start.
+ */
+const EMAIL = /^[^\s@<>"(),;:[\]\\]+@[^\s@<>"(),;:[\]\\]+\.[^\s@<>"(),;:[\]\\]+$/;
+
+function emailOk(email: string): boolean {
+  return (
+    email.length <= EMAIL_MAX &&
+    EMAIL.test(email) &&
+    !email.includes("..") &&
+    !HIDDEN.test(email) &&
+    !/^\.|\.@|@\.|\.$/.test(email)
+  );
+}
+
+const HIDDEN_MESSAGE = "Remove the hidden or control characters.";
 
 /** Length in characters as a person counts them (an emoji is one). */
 const length = (s: string) => Array.from(s).length;
@@ -39,23 +65,24 @@ export function checkBooker(input: Record<FieldName, string>): BookerResult {
   if (input.website !== "") return { ok: false, honeypot: true };
   const errors: BookerErrors = {};
   const name = clean(input.name);
-  const email = input.email.trim().toLowerCase();
+  const email = input.email.normalize("NFC").trim().toLowerCase();
   const phone = clean(input.phone);
   const athlete = clean(input.athlete);
 
   if (name === "") errors.name = "Enter your name.";
   else if (length(name) > BOOKER_NAME_MAX)
     errors.name = `Use at most ${BOOKER_NAME_MAX} characters.`;
+  else if (HIDDEN.test(name)) errors.name = HIDDEN_MESSAGE;
 
   if (email === "") errors.email = "Enter your email address.";
-  else if (email.length > EMAIL_MAX || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-    errors.email = "Enter an email address such as name@example.com.";
+  else if (!emailOk(email)) errors.email = "Enter an email address such as name@example.com.";
 
   if (phone !== "" && (length(phone) > PHONE_MAX || !/^\+?[0-9 ().-]{7,}$/.test(phone)))
     errors.phone = "Enter a phone number using digits, spaces and + ( ) - only, or leave it empty.";
 
   if (athlete === "") errors.athlete = "Enter the athlete's first name.";
   else if (length(athlete) > ATHLETE_MAX) errors.athlete = `Use at most ${ATHLETE_MAX} characters.`;
+  else if (HIDDEN.test(athlete)) errors.athlete = HIDDEN_MESSAGE;
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return { ok: true, value: { name, email, phone: phone === "" ? null : phone, athlete } };

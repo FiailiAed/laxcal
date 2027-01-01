@@ -71,6 +71,63 @@ describe("checkBooker", () => {
   });
 });
 
+describe("WP7 security review L4", () => {
+  it("names are NFC-normalized", () => {
+    const decomposed = checkBooker({ ...good, name: "Jose\u0301", athlete: "Zoe\u0308" });
+    expect(decomposed.ok && [decomposed.value.name, decomposed.value.athlete]).toEqual([
+      "Jos\u00e9",
+      "Zo\u00eb",
+    ]);
+  });
+
+  it("control and format characters are refused in names (bidi, zero-width, controls)", () => {
+    for (const bad of ["Pat\u202Eevil", "Pat\u200B", "\u2066Pat\u2069", "Pa\u0007t", "Pat\u00AD"]) {
+      expect(checkBooker({ ...good, name: bad }), JSON.stringify(bad)).toEqual({
+        ok: false,
+        errors: { name: "Remove the hidden or control characters." },
+      });
+      expect(checkBooker({ ...good, athlete: bad }), JSON.stringify(bad)).toEqual({
+        ok: false,
+        errors: { athlete: "Remove the hidden or control characters." },
+      });
+    }
+    // Tabs and new lines are whitespace: collapsed to one space, not refused.
+    const spaced = checkBooker({ ...good, name: "Pat\t\nParent" });
+    expect(spaced.ok && spaced.value.name).toBe("Pat Parent");
+    // U+FEFF is whitespace to JavaScript: stripped or collapsed, never stored.
+    const bom = checkBooker({ ...good, name: "\uFEFFPat\uFEFF" });
+    expect(bom.ok && bom.value.name).toBe("Pat");
+  });
+
+  it("the email pattern is strict", () => {
+    for (const ok of ["a@b.co", "first.last+tag@sub.example.org", "o'brien@example.ie"])
+      expect(checkBooker({ ...good, email: ok }).ok, ok).toBe(true);
+    for (const bad of [
+      "a..b@c.co",
+      "a@b..co",
+      ".a@b.co",
+      "a.@b.co",
+      "a@.b.co",
+      "a@b.co.",
+      "a@bco",
+      "a@@b.co",
+      "a@b@c.co",
+      "a b@c.co",
+      "<a>@b.co",
+      '"a"@b.co',
+      "a(b)@c.co",
+      "a,b@c.co",
+      "a;b@c.co",
+      "a:b@c.co",
+      "a[b]@c.co",
+      "a\\b@c.co",
+      "a@b.co\u200B",
+      "a\u202E@b.co",
+    ])
+      expect(checkBooker({ ...good, email: bad }).ok, JSON.stringify(bad)).toBe(false);
+  });
+});
+
 describe("echo", () => {
   it("cuts long values and never echoes the honeypot", () => {
     const e = echo({

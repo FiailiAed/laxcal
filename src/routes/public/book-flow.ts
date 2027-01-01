@@ -16,9 +16,11 @@ import {
   claimPlan,
   HOLD_SECONDS,
   HOLDS_PER_NETWORK_PER_HOUR,
+  HOLDS_PER_WIDE_NET,
   LIVE_HOLDS_PER_EMAIL,
   policySnapshot,
   RATE_WINDOW_SECONDS,
+  UPCOMING_PER_EMAIL,
 } from "../../domain/claim.ts";
 import {
   type EffectHandlers,
@@ -220,7 +222,14 @@ export type BookResult =
   | { ok: true; bookingId: string; token: string; effects: RunResult | null; confirmed: boolean }
   | {
       ok: false;
-      reason: "conflict" | "calendar-unavailable" | "taken" | "network-limit" | "email-limit";
+      reason:
+        | "conflict"
+        | "calendar-unavailable"
+        | "taken"
+        | "network-limit"
+        | "wide-network-limit"
+        | "email-limit"
+        | "email-upcoming-limit";
     };
 
 /**
@@ -235,7 +244,8 @@ export async function bookFree(
   st: SessionType,
   startAt: number,
   booker: BookerValues,
-  networkHash: string,
+  /** HMACs of the client's /64 (or IPv4) and /48 (or IPv4), src/platform/rate-limit.ts. */
+  networks: { narrow: string; wide: string },
   calendar: EngineRows["calendar"],
   t: Timing,
 ): Promise<BookResult> {
@@ -280,12 +290,15 @@ export async function bookFree(
         priceCents: st.priceCents,
         currency: st.currency,
         policyJson: policySnapshot(org),
-        networkHash,
+        networkHash: networks.narrow,
+        wideNetworkHash: networks.wide,
         now,
         holdExpiresAt: now + HOLD_SECONDS,
         limits: {
           perNetworkPerHour: HOLDS_PER_NETWORK_PER_HOUR,
+          perWideNetworkPerHour: HOLDS_PER_WIDE_NET,
           liveHoldsPerEmail: LIVE_HOLDS_PER_EMAIL,
+          upcomingPerEmail: UPCOMING_PER_EMAIL,
           windowSeconds: RATE_WINDOW_SECONDS,
         },
       },

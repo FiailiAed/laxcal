@@ -10,6 +10,18 @@ export const HOLD_SECONDS = 600;
 /** SEC5: holds per client network per rolling hour, and live holds per email. */
 export const HOLDS_PER_NETWORK_PER_HOUR = 10;
 export const LIVE_HOLDS_PER_EMAIL = 2;
+/**
+ * WP7 security review M1: holds per wide network (an IPv6 /48; an IPv4 address is its own) per
+ * rolling hour. One /48 holds 65,536 /64s, so the /64 limit alone does not cap one subscriber.
+ */
+export const HOLDS_PER_WIDE_NET = 30;
+/**
+ * WP7 security review M1: per booker email, per organization, at most this many bookings that
+ * are still ahead: live holds plus confirmed bookings whose session has not started. A free
+ * booking is confirmed at once, so the live-hold limit alone never stops someone from taking
+ * every free slot. Colin may change this number.
+ */
+export const UPCOMING_PER_EMAIL = 4;
 export const RATE_WINDOW_SECONDS = 3600;
 
 /** Step 2: the calendar answer is awaited at most this long. */

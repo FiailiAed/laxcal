@@ -160,7 +160,7 @@ const SECTION_7: Record<string, string[]> = {
 
 // WP7, migrations/0002_booking_flow.sql: additive tables beside section 7 (DM6).
 const WP7_TABLES: Record<string, string[]> = {
-  hold_rate_log: ["booking_id", "ip_hash", "created_at"],
+  hold_rate_log: ["booking_id", "ip_hash", "created_at", "wide_hash"],
   booking_effects: [
     "booking_id",
     "effect",
@@ -215,7 +215,11 @@ describe("AC-3.1: tables and columns", () => {
 
   it("WP7: the rate log stores only 64-character hashes, and effects only two statuses", async () => {
     await expect(
-      db.prepare("INSERT INTO hold_rate_log VALUES ('x', '203.0.113.7', 1)").run(),
+      db
+        .prepare(
+          "INSERT INTO hold_rate_log (booking_id, ip_hash, created_at) VALUES ('x', '203.0.113.7', 1)",
+        )
+        .run(),
     ).rejects.toThrow(/CHECK/);
     await expect(
       db

@@ -68,9 +68,16 @@ function request(type: string, startAt: number, over: Partial<HoldRequest> = {})
     currency: "usd",
     policyJson: "{}",
     networkHash: id.padEnd(64, "f"),
+    wideNetworkHash: id.padEnd(64, "e"),
     now: NOW,
     holdExpiresAt: NOW + 600,
-    limits: { perNetworkPerHour: 10, liveHoldsPerEmail: 2, windowSeconds: 3600 },
+    limits: {
+      perNetworkPerHour: 10,
+      perWideNetworkPerHour: 30,
+      liveHoldsPerEmail: 2,
+      upcomingPerEmail: 100,
+      windowSeconds: 3600,
+    },
     ...over,
   };
 }
@@ -209,7 +216,13 @@ describe("PLAN 8.2 step 3: holdSlot", () => {
     }
     const limited = request("duo", T + 12 * 3600, {
       networkHash: net,
-      limits: { perNetworkPerHour: 2, liveHoldsPerEmail: 2, windowSeconds: 3600 },
+      limits: {
+        perNetworkPerHour: 2,
+        perWideNetworkPerHour: 30,
+        liveHoldsPerEmail: 2,
+        upcomingPerEmail: 100,
+        windowSeconds: 3600,
+      },
     });
     expect(await holdSlot(ORG.orgId, limited, db)).toEqual({ status: "network-limit" });
     const email = "same@example.com";

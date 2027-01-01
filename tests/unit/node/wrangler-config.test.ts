@@ -3,6 +3,7 @@
 // versions of staging, which would inherit staging's secrets and database.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { DEV_PLACEHOLDER_KEY } from "../../../src/platform/rate-limit.ts";
 
 type D1 = { binding: string; database_name: string; database_id: string; migrations_dir: string };
 type EnvConfig = {
@@ -108,7 +109,7 @@ describe("wrangler.jsonc environments", () => {
       for (const k of keys) expect(vars[k], `${name} must not define ${k}`).toBeUndefined();
     }
     const example = readFileSync(".dev.vars.example", "utf8");
-    for (const k of keys) expect(example).toContain(`${k}=not-a-secret-not-a-secret`);
+    for (const k of keys) expect(example).toContain(`${k}=${DEV_PLACEHOLDER_KEY}`);
   });
 
   it("every Worker name and database is distinct", () => {

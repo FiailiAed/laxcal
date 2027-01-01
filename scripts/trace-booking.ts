@@ -19,7 +19,7 @@ import { longWhen } from "../src/domain/time.ts";
 import { sha256Hex } from "../src/platform/crypto.ts";
 import type { Env } from "../src/platform/env.ts";
 import { checkFormToken, issueFormToken } from "../src/platform/form-token.ts";
-import { networkHash } from "../src/platform/rate-limit.ts";
+import { networkHashes } from "../src/platform/rate-limit.ts";
 import type { Db, Sql } from "../src/platform/sql.ts";
 import { noCalendar } from "../src/providers/calendar/index.ts";
 import {
@@ -166,12 +166,12 @@ async function main(): Promise<void> {
       "accepted",
     );
 
-    const net = await networkHash(env.RATE_LIMIT_KEY, "127.0.0.1");
+    const net = await networkHashes(env.RATE_LIMIT_KEY, "127.0.0.1");
     step(
       "Hash the client network for the per-network limit (SEC5)",
       "src/platform/rate-limit.ts",
-      "networkHash",
-      `HMAC ${net.slice(0, 8)}... (no IP stored)`,
+      "networkHashes",
+      `HMACs ${net.narrow.slice(0, 8)}... and ${net.wide.slice(0, 8)}... (no IP stored)`,
     );
 
     console.log("\n -- bookFree runs PLAN 8.2 steps 2 to 5 and 8.3; its parts:");

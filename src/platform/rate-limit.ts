@@ -1,14 +1,27 @@
 // Copyright 1822 LACROSSE LLC
-// SEC5: the client network key for "10 holds per IP per hour". The count itself is a guarded
-// statement in the claim batch (src/db/claims.ts); this file only decides which network a request
-// comes from and hashes it, so no raw IP is ever stored (SEC10, D1 holds only the HMAC).
+// SEC5: the client network keys for the hold limits: 10 per /64 (or IPv4 address) and 30 per /48
+// (or IPv4 address) per rolling hour. The counts are guarded statements in the claim batch
+// (src/db/claims.ts); this file only decides which networks a request comes from and hashes them,
+// so no raw IP is ever stored (SEC10: D1 holds only HMACs). It also decides whether a Worker
+// secret is usable as a key at all.
 import { hex, hmacSha256 } from "./crypto.ts";
 
-/** Shorter keys are treated as missing, so a placeholder can never be mistaken for a key. */
-export const MIN_KEY_LENGTH = 16;
+/** Keys shorter than this are treated as missing. The staging and preview keys are 43 characters. */
+export const MIN_KEY_LENGTH = 32;
 
-export function usableKey(key: string | undefined): key is string {
-  return typeof key === "string" && key.length >= MIN_KEY_LENGTH;
+/**
+ * The value .dev.vars.example and the Workers tests use for RATE_LIMIT_KEY and FORM_TOKEN_KEY.
+ * It is public, so it works only for requests to this machine (localhost, 127.0.0.1, [::1]):
+ * a Worker deployed with it by mistake fails closed instead of signing with a known key.
+ */
+export const DEV_PLACEHOLDER_KEY = "not-a-secret-not-a-secret-not-a-secret"; // gitleaks:allow
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** True when `key` may sign or hash for a request to `host` (a URL hostname). */
+export function usableKey(key: string | undefined, host: string): key is string {
+  if (typeof key !== "string" || key.length < MIN_KEY_LENGTH) return false;
+  return key !== DEV_PLACEHOLDER_KEY || LOCAL_HOSTS.has(host);
 }
 
 /**
@@ -43,22 +56,59 @@ function ipv6Groups(ip: string): number[] | null {
   return all.map((g) => Number.parseInt(g, 16));
 }
 
-/**
- * The network a limit applies to. An IPv4 address is its own network. An IPv6 address is reduced
- * to its /64, because one subscriber normally holds a whole /64 and could otherwise use a new
- * address for every request. Anything else is used as it is.
- */
-export function networkOf(ip: string): string {
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return ip;
-  const groups = ipv6Groups(ip);
-  if (!groups) return ip;
-  return `${groups
-    .slice(0, 4)
+const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+/** An IPv6 prefix of `n` groups, written like "2001:db8:1::/48". */
+const prefix = (groups: number[], n: number) =>
+  `${groups
+    .slice(0, n)
     .map((g) => g.toString(16))
-    .join(":")}::/64`;
+    .join(":")}::/${n * 16}`;
+
+/**
+ * The address as IPv4 or IPv6 groups. An IPv4-mapped IPv6 address (::ffff:a.b.c.d, or its hex
+ * form ::ffff:c000:201) is the IPv4 address it maps, so it shares that address's buckets.
+ */
+function parse(ip: string): { v4: string } | { v6: number[] } | null {
+  if (IPV4.test(ip)) return { v4: ip };
+  const groups = ipv6Groups(ip);
+  if (!groups) return null;
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    const [hi = 0, lo = 0] = groups.slice(6);
+    return { v4: [hi >> 8, hi & 255, lo >> 8, lo & 255].join(".") };
+  }
+  return { v6: groups };
 }
 
-/** HMAC-SHA256 of the client's network under RATE_LIMIT_KEY, 64 hex characters. */
-export async function networkHash(key: string, ip: string): Promise<string> {
-  return hex(await hmacSha256(key, `laxcal-hold-rate:${networkOf(ip)}`));
+/**
+ * The network the per-network limit applies to. An IPv4 address is its own network. An IPv6
+ * address is reduced to its /64, because one subscriber normally holds a whole /64 and could
+ * otherwise use a new address for every request. Anything else is used as it is.
+ */
+export function networkOf(ip: string): string {
+  const a = parse(ip);
+  if (!a) return ip;
+  return "v4" in a ? a.v4 : prefix(a.v6, 4);
+}
+
+/**
+ * The wide network (WP7 security review M1): an IPv6 /48, the usual size of one site's block,
+ * so 65,536 /64s of one subscriber share a bucket. An IPv4 address stays its own.
+ */
+export function wideNetworkOf(ip: string): string {
+  const a = parse(ip);
+  if (!a) return ip;
+  return "v4" in a ? a.v4 : prefix(a.v6, 3);
+}
+
+/** HMACs of the client's network and wide network under RATE_LIMIT_KEY, 64 hex characters each. */
+export async function networkHashes(
+  key: string,
+  ip: string,
+): Promise<{ narrow: string; wide: string }> {
+  const [narrow, wide] = await Promise.all([
+    hmacSha256(key, `laxcal-hold-rate:${networkOf(ip)}`),
+    hmacSha256(key, `laxcal-hold-rate-wide:${wideNetworkOf(ip)}`),
+  ]);
+  return { narrow: hex(narrow), wide: hex(wide) };
 }
