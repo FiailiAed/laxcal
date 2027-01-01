@@ -375,23 +375,23 @@ const CASES: Record<string, Case> = {
   },
   "effects.claimEffect": {
     own: async () =>
-      (await effects.claimEffect(a.orgId, aBooking, await oweRaw(aBooking), NOW, db)) || null,
+      (await effects.claimEffect(a.orgId, aBooking, await oweRaw(aBooking), NOW, db)) ?? null,
     cross: async () =>
-      (await effects.claimEffect(a.orgId, bBooking, await oweRaw(bBooking), NOW, db)) || null,
+      (await effects.claimEffect(a.orgId, bBooking, await oweRaw(bBooking), NOW, db)) ?? null,
   },
   "effects.finishEffect": {
     own: async () => {
       const name = await oweRaw(aBooking);
-      await effects.claimEffect(a.orgId, aBooking, name, NOW, db);
-      await effects.finishEffect(a.orgId, aBooking, name, NOW, db);
+      const token = (await effects.claimEffect(a.orgId, aBooking, name, NOW, db)) ?? -1;
+      await effects.finishEffect(a.orgId, aBooking, name, token, NOW, db);
       return (await effects.listEffects(a.orgId, aBooking, db)).filter(
         (e) => e.effect === name && e.status === "done",
       );
     },
     cross: async () => {
       const name = await oweRaw(bBooking);
-      await effects.claimEffect(b.orgId, bBooking, name, NOW, db);
-      await effects.finishEffect(a.orgId, bBooking, name, NOW, db);
+      const token = (await effects.claimEffect(b.orgId, bBooking, name, NOW, db)) ?? -1;
+      await effects.finishEffect(a.orgId, bBooking, name, token, NOW, db);
       return (await effects.listEffects(b.orgId, bBooking, db)).filter(
         (e) => e.effect === name && e.status === "done",
       );
@@ -400,16 +400,16 @@ const CASES: Record<string, Case> = {
   "effects.releaseEffect": {
     own: async () => {
       const name = await oweRaw(aBooking);
-      await effects.claimEffect(a.orgId, aBooking, name, NOW, db);
-      await effects.releaseEffect(a.orgId, aBooking, name, db);
+      const token = (await effects.claimEffect(a.orgId, aBooking, name, NOW, db)) ?? -1;
+      await effects.releaseEffect(a.orgId, aBooking, name, token, db);
       return (await effects.listEffects(a.orgId, aBooking, db)).filter(
         (e) => e.effect === name && e.status === "pending",
       );
     },
     cross: async () => {
       const name = await oweRaw(bBooking);
-      await effects.claimEffect(b.orgId, bBooking, name, NOW, db);
-      await effects.releaseEffect(a.orgId, bBooking, name, db);
+      const token = (await effects.claimEffect(b.orgId, bBooking, name, NOW, db)) ?? -1;
+      await effects.releaseEffect(a.orgId, bBooking, name, token, db);
       return (await effects.listEffects(b.orgId, bBooking, db)).filter(
         (e) => e.effect === name && e.status === "pending",
       );

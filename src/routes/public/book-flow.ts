@@ -191,8 +191,12 @@ export function ledgerFor(orgId: string, db: Db, now: () => number): EffectLedge
   return {
     owed: (id) => listOwedEffects(orgId, id, db),
     claim: (id, name) => claimEffect(orgId, id, name, now(), db),
-    done: (id, name) => finishEffect(orgId, id, name, now(), db),
-    release: (id, name) => releaseEffect(orgId, id, name, db),
+    done: async (id, name, token) => {
+      await finishEffect(orgId, id, name, token, now(), db);
+    },
+    release: async (id, name, token) => {
+      await releaseEffect(orgId, id, name, token, db);
+    },
   };
 }
 

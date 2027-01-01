@@ -654,7 +654,7 @@ describe("8.3 effects run through injected handlers", () => {
     try {
       const broken = () => ({
         owed: () => Promise.reject(new Error("D1_ERROR: storage unavailable, secret@example.com")),
-        claim: async () => false,
+        claim: async () => null,
         done: async () => {},
         release: async () => {},
       });

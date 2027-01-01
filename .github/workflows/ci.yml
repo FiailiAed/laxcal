@@ -91,6 +91,8 @@ jobs:
           fi
       - uses: actions/checkout@v7.0.1
         with:
+          # All history, so the released-migration check finds the merge base with origin/main.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7.1.0
         with:

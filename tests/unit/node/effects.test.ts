@@ -31,20 +31,21 @@ function fakeLedger() {
     },
     async claim(id, name) {
       const r = rows.get(k(id, name));
-      if (!r) return false;
+      if (!r) return null;
       const stale = r.status === "running" && (r.startedAt ?? 0) < now - STALE;
-      if (r.status !== "pending" && !stale) return false;
+      if (r.status !== "pending" && !stale) return null;
       r.status = "running";
       r.startedAt = now;
-      return true;
+      return now;
     },
-    async done(id, name) {
+    async done(id, name, token) {
       const r = rows.get(k(id, name));
-      if (r?.status === "running") r.status = "done";
+      if (r?.status === "running" && r.startedAt === token) r.status = "done";
     },
-    async release(id, name) {
+    async release(id, name, token) {
       const r = rows.get(k(id, name));
-      if (r?.status === "running") Object.assign(r, { status: "pending", startedAt: null });
+      if (r?.status === "running" && r.startedAt === token)
+        Object.assign(r, { status: "pending", startedAt: null });
     },
   };
   /** What confirmHold does in D1: the owed rows, pending, in order. */
@@ -144,7 +145,7 @@ describe("S2: runOwed", () => {
     write("bk4", CONFIRM);
     setNow(1000);
     // A run took the first effect and died before marking it done.
-    expect(await ledger.claim("bk4", "write_calendar_event")).toBe(true);
+    expect(await ledger.claim("bk4", "write_calendar_event")).toBe(1000);
     const { handlers, calls } = fakeHandlers();
     setNow(1000 + STALE);
     // Not stale yet: the retry stops there, so nothing runs out of order.
@@ -161,6 +162,24 @@ describe("S2: runOwed", () => {
     expect((await runOwed("bk4", handlers, ledger)).ran).toHaveLength(3);
     expect(calls.map((c) => c.kind)).toEqual(["write_calendar_event", "send_email", "send_email"]);
     expect([...rows.values()].every((r) => r.status === "done")).toBe(true);
+  });
+
+  it("S-B: a slow run taken over after 300 s cannot mark done or release the new owner's work", async () => {
+    const { ledger, rows, write, setNow } = fakeLedger();
+    write("bk7", CONFIRM);
+    setNow(1000);
+    const slow = await ledger.claim("bk7", "write_calendar_event");
+    setNow(1301);
+    const fresh = await ledger.claim("bk7", "write_calendar_event");
+    expect([slow, fresh]).toEqual([1000, 1301]);
+    const row = () => rows.get("bk7:write_calendar_event");
+    // The slow run finishes late: neither its done nor its release touches the new run's claim.
+    await ledger.done("bk7", "write_calendar_event", slow as number);
+    expect(row()).toMatchObject({ status: "running", startedAt: 1301 });
+    await ledger.release("bk7", "write_calendar_event", slow as number);
+    expect(row()).toMatchObject({ status: "running", startedAt: 1301 });
+    await ledger.done("bk7", "write_calendar_event", fresh as number);
+    expect(row()?.status).toBe("done");
   });
 
   it("does nothing for a booking that owes nothing", async () => {

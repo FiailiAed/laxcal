@@ -32,15 +32,25 @@ export function owe(effects: readonly Effect[]): OwedEffect[] {
   return effects.map((effect) => ({ name: effectName(effect), effect }));
 }
 
+/**
+ * Who owns a running effect: the claim's start time (booking_effects.started_at). A slow run that
+ * was taken over after the stale time holds an older token, so it can neither mark the effect done
+ * nor release it under the new owner (WP7 review S-B).
+ */
+export type RunToken = number;
+
 export type EffectLedger = {
   /** The booking's effects that are not done, in the order they were owed. */
   owed(bookingId: string): Promise<OwedEffect[]>;
-  /** Takes one effect to run. True when this caller now runs it. */
-  claim(bookingId: string, name: string): Promise<boolean>;
-  /** Marks a taken effect done. */
-  done(bookingId: string, name: string): Promise<void>;
+  /**
+   * Takes one effect to run. Returns this run's token when the caller now owns it, else null.
+   * The token is the claim's start time: a run taken over after the stale time gets a new one.
+   */
+  claim(bookingId: string, name: string): Promise<RunToken | null>;
+  /** Marks a taken effect done, only if `token` still owns it. */
+  done(bookingId: string, name: string, token: RunToken): Promise<void>;
   /** Puts a taken effect back to pending, unrun. */
-  release(bookingId: string, name: string): Promise<void>;
+  release(bookingId: string, name: string, token: RunToken): Promise<void>;
 };
 
 export type RunResult = {
@@ -60,7 +70,8 @@ export async function runOwed(
   const result: RunResult = { ran: [], failed: [], left: [] };
   let stopped = false;
   for (const { name, effect } of await ledger.owed(bookingId)) {
-    if (stopped || !(await ledger.claim(bookingId, name))) {
+    const token = stopped ? null : await ledger.claim(bookingId, name);
+    if (token === null) {
       stopped = true;
       result.left.push(name);
       continue;
@@ -69,12 +80,12 @@ export async function runOwed(
     try {
       await handler(bookingId, effect, `${bookingId}:${name}`);
     } catch {
-      await ledger.release(bookingId, name);
+      await ledger.release(bookingId, name, token);
       result.failed.push(name);
       stopped = true;
       continue;
     }
-    await ledger.done(bookingId, name);
+    await ledger.done(bookingId, name, token);
     result.ran.push(name);
   }
   return result;

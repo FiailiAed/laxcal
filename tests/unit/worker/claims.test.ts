@@ -11,9 +11,11 @@ import {
 } from "../../../src/db/claims.ts";
 import {
   claimEffect,
+  finishEffect,
   listBookingsOwingEffects,
   listEffects,
   listOwedEffects,
+  releaseEffect,
 } from "../../../src/db/effects.ts";
 import { transition } from "../../../src/domain/booking-states.ts";
 import { claimPlan } from "../../../src/domain/claim.ts";
@@ -313,7 +315,7 @@ describe("S2 and S3 with the D1 ledger", () => {
   it("S3 crash between claim and done: taken over only after 300 seconds", async () => {
     const id = await confirmedBooking(TUESDAY_9AM + 36 * 3600);
     // A run took the first effect and died before marking it done.
-    expect(await claimEffect(ORG.orgId, id, "write_calendar_event", NOW, db)).toBe(true);
+    expect(await claimEffect(ORG.orgId, id, "write_calendar_event", NOW, db)).toBe(NOW);
     expect(await listBookingsOwingEffects(ORG.orgId, NOW + 300, 100, db)).toContain(id); // pending rows
     const { calls, handlers } = recording();
     const early = await runBookingEffects(
@@ -334,6 +336,30 @@ describe("S2 and S3 with the D1 ledger", () => {
     expect(late.ran).toHaveLength(3);
     expect(calls[0]).toBe(`${id}:write_calendar_event`);
     expect(await listOwedEffects(ORG.orgId, id, db)).toEqual([]);
+  });
+});
+
+describe("review S-B: only the run that owns an effect may finish or release it", () => {
+  it("a slow run taken over after 300 s cannot mark done or release the new owner's work", async () => {
+    const id = await confirmedBooking(TUESDAY_9AM + 38 * 3600);
+    const name = "write_calendar_event";
+    const slow = await claimEffect(ORG.orgId, id, name, NOW, db);
+    expect(await claimEffect(ORG.orgId, id, name, NOW + 300, db)).toBeNull(); // not stale yet
+    const fresh = await claimEffect(ORG.orgId, id, name, NOW + 301, db);
+    expect([slow, fresh]).toEqual([NOW, NOW + 301]);
+    const state = async () =>
+      rows(
+        "SELECT status, started_at FROM booking_effects WHERE booking_id = ? AND effect = ?",
+        id,
+        name,
+      );
+    // The slow run finishes late: its done and its release change nothing.
+    expect(await finishEffect(ORG.orgId, id, name, NOW, NOW + 400, db)).toBe(false);
+    expect(await releaseEffect(ORG.orgId, id, name, NOW, db)).toBe(false);
+    expect(await state()).toEqual([{ status: "running", started_at: NOW + 301 }]);
+    // The new owner's do.
+    expect(await finishEffect(ORG.orgId, id, name, NOW + 301, NOW + 402, db)).toBe(true);
+    expect(await state()).toEqual([{ status: "done", started_at: NOW + 301 }]);
   });
 });
 
