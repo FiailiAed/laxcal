@@ -42,3 +42,6 @@ WP0 status on this date: H0.3 done (verified by the Director). H0.1, H0.2 and H0
 | D29 | Closed wins when open and closed overrides overlap. Colin: "use your recommendations" | Never offers time the trainer closed; WP6 review agreed |
 | D30 | Repeated fall-back wall times offered once, at the first occurrence. Colin: "use your recommendations" | Follows PLAN 8.1 step 3; affects at most 4 starts a year |
 | D31 | Hours forms accept 24:00 as an end time. Colin: "use your recommendations" | Without it a window cannot reach midnight and the last quarter-hour start is lost |
+| D32 | Add `hold_rate_log` and `booking_effects` (WP7, migration 0002) and the HMAC form token | SEC5 needs a per-network count with no raw IP stored; S2/S3 need a durable effect ledger so confirmed bookings never lose emails or calendar writes. WP7 review S7 |
+| D33 | Free booker cancel ends `cancelled`, no refund effect; rate limit counts successful holds over a rolling hour | WP7 review agreed with both readings of PLAN 8.3 and SEC5 |
+| D34 | Local Playwright output is the evidence for AC-7.6 until CI runs seeded e2e specs locally | The specs seed local D1; the preview run cannot. WP7 review S5 |
