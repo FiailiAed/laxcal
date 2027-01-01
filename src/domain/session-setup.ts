@@ -150,14 +150,24 @@ export function checkLocation(i: Input): Result<LocationValues> {
   });
 }
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
 /** The calendar date in `tz` at `now` (unix seconds). */
 export function localDate(now: number, tz: string): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now * 1000);
+  let fmt = dateFormats.get(tz);
+  if (fmt === undefined) {
+    // Built once per zone for the life of the isolate (WP7 perf): a formatter is a pure function
+    // of its zone and holds no request data. Emptied past 64 zones.
+    if (dateFormats.size >= 64) dateFormats.clear();
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    dateFormats.set(tz, fmt);
+  }
+  const parts = fmt.formatToParts(now * 1000);
   const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")}`;
 }

@@ -1,6 +1,6 @@
 # LAXCAL build plan (agent format)
 
-version: 1.8
+version: 1.10
 date: 2027-01-01
 status: approved by Colin 2026-11-16
 human_source: https://claude.ai/artifact/P59zhYajuzM7sxXJ1Tiy56
@@ -80,6 +80,10 @@ Actors:
 | D29 | When an `open` and a `closed` override overlap, `closed` wins. To open only part of a day, a trainer closes the rest of it. The hours page says so | decided 2027-01-01 |
 | D30 | On the day clocks go back, a start whose wall time occurs twice is offered only at its first occurrence (PLAN 8.1 step 3). Offering both, labelled by zone abbreviation, is out of scope for v1 | decided 2027-01-01 |
 | D31 | `end_local` may be `24:00` (the schema already allows it). The hours forms accept `24:00` as an end time, not as a start. Small WP5 follow-up | decided 2027-01-01 |
+| D32 | Two tables beyond section 7, added by WP7 in `0002_booking_flow.sql` (additive, DM6): `hold_rate_log` (SEC5 per-network hold count; stores only an HMAC of the IPv4 address or IPv6 /64 under secret `RATE_LIMIT_KEY`, rows older than 1 hour deleted in the same batch) and `booking_effects` (S2 ledger: each booking's owed effects written `pending` in the same batch as the state change, run in order, a stale `running` row taken over after 300 s). The booking form is protected by an HMAC form token under secret `FORM_TOKEN_KEY` (1 hour, bound to organization, session type and start) plus an Origin check. The retention job MUST delete a booking's `booking_effects` rows before the booking | decided 2027-01-01 |
+| D33 | A free booking the booker cancels ends `cancelled` with no refund effect; only paid bookings go on to `refunded` (8.3). SEC5's 10 holds per IP per hour is a rolling hour counting successful holds; limiting failed attempts is left to WP13 or WP16 | decided 2027-01-01 |
+| D34 | AC-7.6 (`tests/e2e/booking.spec.ts`) and `tests/e2e/setup.spec.ts` seed the local D1, so CI check 6 (run against the preview) skips them. Until a CI step runs them against local `wrangler dev`, their evidence is local Playwright output recorded in the pull request | decided 2027-01-01 |
+| D35 | WP7's security review ran on claude-opus-5-5 instead of claude-fable-5-2, because Fable was out of usage credits (Colin: "Use Opus"). It was a fresh session, separate from the Code and Review agents. Its medium finding (free bookings filling every slot) and low findings were fixed in the same pull request: at most 4 upcoming bookings per email per organization, the SEC5 limit of 2 live holds per email now counted per organization (SEC4 scoping), at most 30 holds per hour per IPv6 /48 (HMAC in `hold_rate_log.wide_hash`, migration 0003) besides 10 per /64 or IPv4 address, stricter name and email checks, keys under 32 characters refused and the public placeholder accepted only on localhost. Before public launch: a Cloudflare rate-limiting rule on booking POSTs (failed attempts are not counted, D33) and a per-recipient daily email cap in WP8 | decided 2027-01-01 |
 
 The payments adapter (section 9.4) MUST hide the charge type so D2 can change without touching routes.
 

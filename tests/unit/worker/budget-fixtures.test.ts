@@ -95,7 +95,7 @@ describe("AC-3.4: budget fixtures", () => {
     const o = await org("fx-book-page");
     expect(o.cancelCutoffHours).toBe(168);
     const st = await getSessionTypeBySlug(o.id, "fx-session-00", db);
-    expect(st?.priceCents).toBe(100000);
+    expect(st?.priceCents).toBe(0); // free, so the page shows the form (WP7 review S6)
     expect(st?.locationAddress).toHaveLength(200);
   });
 

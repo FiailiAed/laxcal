@@ -39,6 +39,9 @@ export type BookerBooking = {
   orgSlug: string;
   orgName: string;
   orgTz: string;
+  themePrimary: string | null;
+  themeBg: string | null;
+  themeText: string | null;
 };
 
 export type BookingRow = {
@@ -85,7 +88,8 @@ const queries = {
     b.cancelled_at AS cancelledAt, o.id AS occurrenceId, o.start_at AS startAt, o.end_at AS endAt,
     st.id AS sessionTypeId, st.slug AS sessionSlug, st.name AS sessionName, st.minutes,
     l.name AS locationName, l.address AS locationAddress, org.slug AS orgSlug,
-    org.name AS orgName, org.tz AS orgTz
+    org.name AS orgName, org.tz AS orgTz, org.theme_primary AS themePrimary,
+    org.theme_bg AS themeBg, org.theme_text AS themeText
     FROM bookings b
     JOIN occurrences o ON o.id = b.occurrence_id
     JOIN session_types st ON st.id = o.session_type_id AND st.org_id = b.org_id

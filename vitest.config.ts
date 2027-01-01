@@ -14,6 +14,13 @@ const wantsPerf = argv.some(
   (a, i) => a === "--project=perf" || (a === "--project" && argv[i + 1] === "perf"),
 );
 
+// WP7: the two booking keys, with the same test-only values as .dev.vars.example. On staging and
+// preview they are Worker secrets.
+const DEV_KEYS = {
+  RATE_LIMIT_KEY: "not-a-secret-not-a-secret-not-a-secret", // gitleaks:allow
+  FORM_TOKEN_KEY: "not-a-secret-not-a-secret-not-a-secret", // gitleaks:allow
+};
+
 export default defineConfig(async () => {
   // WP3: the Workers tests run against a local D1 with migrations/ applied. The migrations are read
   // here in Node and handed to the test runtime as a test-only binding, then applied by the setup
@@ -36,7 +43,7 @@ export default defineConfig(async () => {
           plugins: [
             cloudflareTest({
               wrangler: { configPath: "./wrangler.jsonc" },
-              miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+              miniflare: { bindings: { TEST_MIGRATIONS: migrations, ...DEV_KEYS } },
             }),
           ],
           test: {
@@ -52,7 +59,7 @@ export default defineConfig(async () => {
                 plugins: [
                   cloudflareTest({
                     wrangler: { configPath: "./wrangler.jsonc" },
-                    miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+                    miniflare: { bindings: { TEST_MIGRATIONS: migrations, ...DEV_KEYS } },
                   }),
                 ],
                 test: { name: "perf", include: [PERF_FILE] },

@@ -1,7 +1,9 @@
 // Copyright 1822 LACROSSE LLC
 // Check 4: all migrations apply to an empty D1 and to the current staging schema, and no
 // migration drops or renames a column/table that src/ reads.
-// Flags: --dir <migrations dir> --src <src dir> --local-only
+// Flags: --dir <migrations dir> --src <src dir> --base <git ref, default origin/main> --local-only
+// First of all, no migration already on the base branch may be modified or deleted
+// (scripts/lib/released-migrations.ts, WP7 review S-A).
 //   --local-only skips the staging schema check. Only the npm script passes it; CI never does.
 //
 // Primary detector: the schema DIFF. Every migration is executed in order in a throwaway local D1
@@ -28,6 +30,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { checkReleased } from "./lib/released-migrations.ts";
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(name);
@@ -334,6 +337,12 @@ function applyToStagingSchema(): void {
 }
 
 try {
+  const released = checkReleased(dir, arg("--base", "origin/main"));
+  if (!released.ran) console.log(`SKIPPED released-migration check: ${released.reason}`);
+  else if (released.problems.length > 0) {
+    for (const p of released.problems) console.error(`FAIL: ${p}`);
+    process.exit(1);
+  } else console.log(`OK: no migration on the base branch is modified or deleted`);
   // Union of the secondary text patterns and the primary schema diff.
   const problems = checkDrops();
   try {

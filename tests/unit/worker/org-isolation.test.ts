@@ -9,9 +9,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import * as admin from "../../../src/db/admin.ts";
 import * as availability from "../../../src/db/availability.ts";
 import * as bookings from "../../../src/db/bookings.ts";
+import * as claims from "../../../src/db/claims.ts";
+import * as effects from "../../../src/db/effects.ts";
 import * as health from "../../../src/db/health.ts";
 import * as occurrences from "../../../src/db/occurrences.ts";
 import * as organizations from "../../../src/db/organizations.ts";
+import * as publicPages from "../../../src/db/public.ts";
 import * as sessionTypes from "../../../src/db/session-types.ts";
 import * as sessions from "../../../src/db/sessions.ts";
 import * as users from "../../../src/db/users.ts";
@@ -319,6 +322,121 @@ const CASES: Record<string, Case> = {
     own: () => occurrences.listLiveClaims(a.orgId, a.ownerId, FROM, TO, NOW, db),
     cross: () => occurrences.listLiveClaims(a.orgId, b.ownerId, FROM, TO, NOW, db),
   },
+  // WP7: the public booking flow.
+  "publicPages.listBookableTypes": {
+    own: async () => (await publicPages.listBookableTypes(a.orgId, 1, db)).rows,
+    cross: async () => [], // the orgId is the only key
+  },
+  "publicPages.loadEngineRows": {
+    own: async () => flatRows(await publicPages.loadEngineRows(a.orgId, engineQuery(a), db)),
+    cross: async () => [
+      // B's trainer and B's session type, asked for under A.
+      ...flatRows(await publicPages.loadEngineRows(a.orgId, engineQuery(b), db)),
+      // A's trainer with B's session type: no seats of B's type.
+      ...(
+        await publicPages.loadEngineRows(
+          a.orgId,
+          { ...engineQuery(a), sessionTypeId: b.sessionTypeId },
+          db,
+        )
+      ).seats,
+    ],
+  },
+  "claims.holdSlot": {
+    own: async () => {
+      const r = await claims.holdSlot(a.orgId, holdRequest(a.sessionTypeId, a.ownerId), db);
+      return r.status === "held" ? r : null;
+    },
+    cross: async () => {
+      // B's session type (with B's trainer, or A's) cannot be booked under A: nothing is written.
+      const x = await claims.holdSlot(a.orgId, holdRequest(b.sessionTypeId, b.ownerId), db);
+      const y = await claims.holdSlot(a.orgId, holdRequest(b.sessionTypeId, a.ownerId), db);
+      return x.status === "held" || y.status === "held" ? "held" : null;
+    },
+  },
+  "claims.confirmHold": {
+    own: async () => {
+      const req = holdRequest(a.sessionTypeId, a.ownerId);
+      await claims.holdSlot(a.orgId, req, db);
+      return (await claims.confirmHold(a.orgId, req.bookingId, NOW, [], db)) || null;
+    },
+    cross: async () =>
+      (await claims.confirmHold(a.orgId, isoId("b", "bk-held"), NOW, [], db)) || null,
+  },
+  "effects.listOwedEffects": {
+    own: async () => {
+      await oweRaw(aBooking);
+      return effects.listOwedEffects(a.orgId, aBooking, db);
+    },
+    cross: async () => {
+      await oweRaw(bBooking);
+      return effects.listOwedEffects(a.orgId, bBooking, db);
+    },
+  },
+  "effects.claimEffect": {
+    own: async () =>
+      (await effects.claimEffect(a.orgId, aBooking, await oweRaw(aBooking), NOW, db)) ?? null,
+    cross: async () =>
+      (await effects.claimEffect(a.orgId, bBooking, await oweRaw(bBooking), NOW, db)) ?? null,
+  },
+  "effects.finishEffect": {
+    own: async () => {
+      const name = await oweRaw(aBooking);
+      const token = (await effects.claimEffect(a.orgId, aBooking, name, NOW, db)) ?? -1;
+      await effects.finishEffect(a.orgId, aBooking, name, token, NOW, db);
+      return (await effects.listEffects(a.orgId, aBooking, db)).filter(
+        (e) => e.effect === name && e.status === "done",
+      );
+    },
+    cross: async () => {
+      const name = await oweRaw(bBooking);
+      const token = (await effects.claimEffect(b.orgId, bBooking, name, NOW, db)) ?? -1;
+      await effects.finishEffect(a.orgId, bBooking, name, token, NOW, db);
+      return (await effects.listEffects(b.orgId, bBooking, db)).filter(
+        (e) => e.effect === name && e.status === "done",
+      );
+    },
+  },
+  "effects.releaseEffect": {
+    own: async () => {
+      const name = await oweRaw(aBooking);
+      const token = (await effects.claimEffect(a.orgId, aBooking, name, NOW, db)) ?? -1;
+      await effects.releaseEffect(a.orgId, aBooking, name, token, db);
+      return (await effects.listEffects(a.orgId, aBooking, db)).filter(
+        (e) => e.effect === name && e.status === "pending",
+      );
+    },
+    cross: async () => {
+      const name = await oweRaw(bBooking);
+      const token = (await effects.claimEffect(b.orgId, bBooking, name, NOW, db)) ?? -1;
+      await effects.releaseEffect(a.orgId, bBooking, name, token, db);
+      return (await effects.listEffects(b.orgId, bBooking, db)).filter(
+        (e) => e.effect === name && e.status === "pending",
+      );
+    },
+  },
+  "effects.listEffects": {
+    own: async () => {
+      await oweRaw(aBooking);
+      return effects.listEffects(a.orgId, aBooking, db);
+    },
+    cross: async () => {
+      await oweRaw(bBooking);
+      return effects.listEffects(a.orgId, bBooking, db);
+    },
+  },
+  "effects.listBookingsOwingEffects": {
+    own: async () => {
+      await oweRaw(aBooking);
+      return effects.listBookingsOwingEffects(a.orgId, NOW, 100, db);
+    },
+    cross: async () => {
+      await oweRaw(bBooking);
+      return (await effects.listBookingsOwingEffects(a.orgId, NOW, 100, db)).filter(
+        (id) => id === bBooking,
+      );
+    },
+  },
   "bookings.listBookingsPage": {
     own: async () => (await bookings.listBookingsPage(a.orgId, 1, db)).rows,
     cross: async () => [],
@@ -328,6 +446,80 @@ const CASES: Record<string, Case> = {
     cross: () => bookings.listWeekBookings(a.orgId, b.ownerId, FROM, TO, NOW, db),
   },
 };
+
+const aBooking = isoId("a", "bk-confirmed");
+
+/** A pending ledger row on a booking, written directly; returns the effect name. */
+async function oweRaw(bookingId: string): Promise<string> {
+  const name = nid();
+  await rawSql
+    .prepare(
+      `INSERT INTO booking_effects (booking_id, effect, seq, effect_json, status, created_at)
+       VALUES (?1, ?2, (SELECT COALESCE(MAX(seq) + 1, 0) FROM booking_effects WHERE booking_id = ?1),
+       '{"kind":"write_calendar_event"}', 'pending', ?3)`,
+    )
+    .bind(bookingId, name, NOW)
+    .run();
+  return name;
+}
+const bBooking = isoId("b", "bk-confirmed");
+
+function engineQuery(org: typeof a) {
+  return {
+    trainerId: org.ownerId,
+    sessionTypeId: org.sessionTypeId,
+    fromAt: FROM,
+    toAt: TO,
+    fromDate: "2030-01-01",
+    toDate: "2030-12-31",
+    now: NOW,
+  };
+}
+
+function flatRows(r: publicPages.EngineRows): unknown[] {
+  return [
+    ...r.rules,
+    ...r.overrides,
+    ...r.busy,
+    ...r.seats,
+    ...r.claims,
+    ...(r.calendar ? [r.calendar] : []),
+  ];
+}
+
+/** A hold on a free quarter hour far from the fixture's rows (each call takes the next one). */
+let holdAt = FIXTURE_NOW + 20 * DAY;
+function holdRequest(sessionTypeId: string, trainerId: string): claims.HoldRequest {
+  holdAt += 3600;
+  const id = nid();
+  return {
+    bookingId: id,
+    tokenHash: id.padEnd(64, "0"),
+    newOccurrenceId: nid(),
+    sessionTypeId,
+    trainerId,
+    startAt: holdAt,
+    endAt: holdAt + 3600,
+    cells: [0, 1, 2, 3].map((c) => holdAt + c * 900),
+    cellsFrom: holdAt,
+    cellsTo: holdAt + 3600,
+    booker: { name: "Iso hold", email: `${id}@example.com`, phone: null, athlete: "Iso" },
+    priceCents: 0,
+    currency: "usd",
+    policyJson: "{}",
+    networkHash: id.padEnd(64, "f"),
+    wideNetworkHash: id.padEnd(64, "e"),
+    now: NOW,
+    holdExpiresAt: NOW + 600,
+    limits: {
+      perNetworkPerHour: 10,
+      perWideNetworkPerHour: 30,
+      liveHoldsPerEmail: 2,
+      upcomingPerEmail: 100,
+      windowSeconds: 3600,
+    },
+  };
+}
 
 function newSessionType(trainerId: string, locationId: string | null) {
   return {
@@ -371,9 +563,12 @@ const MODULES = {
   admin,
   availability,
   bookings,
+  claims,
+  effects,
   health,
   occurrences,
   organizations,
+  publicPages,
   sessions,
   sessionTypes,
   users,
@@ -489,6 +684,30 @@ describe("AC-3.3: org A never sees org B", () => {
     });
     expect(await at(NOW)).toEqual({ seats: 2, week: ["confirmed", "held"] });
     expect(await at(NOW + 600)).toEqual({ seats: 1, week: ["confirmed"] });
+  });
+
+  it("WP7 perf: the one-batch booker loaders resolve by slug and return only that organization", async () => {
+    const range = {
+      fromAt: FROM,
+      toAt: TO,
+      fromDate: "2030-01-01",
+      toDate: "2030-12-31",
+      now: NOW,
+    };
+    const pageA = await publicPages.loadOrgPage("iso-a", 1, db);
+    expect(pageA.org?.id).toBe(a.orgId);
+    expect(pageA.rows.length).toBeGreaterThan(0);
+    expectNothingOf(b, pageA);
+    const bookerA = await publicPages.loadBookerPage("iso-a", SESSION_SLUG, range, db);
+    expect(bookerA.sessionType?.id).toBe(a.sessionTypeId);
+    expect(bookerA.rows.seats.length).toBeGreaterThan(0);
+    expectNothingOf(b, bookerA);
+    // An unknown organization slug yields nothing at all, not another organization's rows.
+    const none = await publicPages.loadBookerPage("iso-none", SESSION_SLUG, range, db);
+    expect(none.org).toBeNull();
+    expect(none.sessionType).toBeNull();
+    expect(Object.values(none.rows).flat().filter(Boolean)).toEqual([]);
+    expect((await publicPages.loadOrgPage("iso-none", 1, db)).rows).toEqual([]);
   });
 
   it("DM4: busy block titles only for the signed-in trainer", async () => {

@@ -158,7 +158,24 @@ const SECTION_7: Record<string, string[]> = {
   audit_log: ["id", "at", "actor", "action", "target", "detail_json"],
 };
 
+// WP7, migrations/0002_booking_flow.sql: additive tables beside section 7 (DM6).
+const WP7_TABLES: Record<string, string[]> = {
+  hold_rate_log: ["booking_id", "ip_hash", "created_at", "wide_hash"],
+  booking_effects: [
+    "booking_id",
+    "effect",
+    "seq",
+    "effect_json",
+    "status",
+    "created_at",
+    "started_at",
+    "done_at",
+  ],
+};
+
 const PRIMARY_KEYS: Record<string, string[]> = {
+  hold_rate_log: ["booking_id"],
+  booking_effects: ["booking_id", "effect"],
   memberships: ["org_id", "user_id"],
   auth_sessions: ["token_hash"],
   slot_claims: ["trainer_id", "cell_start"],
@@ -181,7 +198,36 @@ describe("AC-3.1: tables and columns", () => {
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name <> 'd1_migrations' ORDER BY name",
       )
       .all<{ name: string }>();
-    expect(results.map((r) => r.name)).toEqual(Object.keys(SECTION_7).sort());
+    expect(results.map((r) => r.name)).toEqual(
+      [...Object.keys(SECTION_7), ...Object.keys(WP7_TABLES)].sort(),
+    );
+  });
+
+  it.each(Object.entries(WP7_TABLES))("WP7 table %s has its columns", async (table, cols) => {
+    const got = await columns(table);
+    expect(got.map((c) => c.name)).toEqual(cols);
+    const pk = got
+      .filter((c) => c.pk > 0)
+      .sort((a, b) => a.pk - b.pk)
+      .map((c) => c.name);
+    expect(pk).toEqual(PRIMARY_KEYS[table]);
+  });
+
+  it("WP7: the rate log stores only 64-character hashes, and effects only two statuses", async () => {
+    await expect(
+      db
+        .prepare(
+          "INSERT INTO hold_rate_log (booking_id, ip_hash, created_at) VALUES ('x', '203.0.113.7', 1)",
+        )
+        .run(),
+    ).rejects.toThrow(/CHECK/);
+    await expect(
+      db
+        .prepare(
+          "INSERT INTO booking_effects (booking_id, effect, seq, effect_json, status, created_at) VALUES ('x', 'e', 0, '{}', 'maybe', 1)",
+        )
+        .run(),
+    ).rejects.toThrow(/CHECK|FOREIGN/);
   });
 
   it.each(Object.entries(SECTION_7))("%s has the section 7 columns", async (table, cols) => {

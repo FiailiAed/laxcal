@@ -158,4 +158,11 @@ select {
 form + form {
   margin-top: 1.5rem;
 }
+.hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
 </style></head><body><main><nav aria-label="Setup"><a href="/app">Home</a> <a href="/app/sessions">Session types</a> <a href="/app/hours">Hours</a></nav><h1>Edit location</h1><p class="notice" role="alert">Not saved. Check the marked fields.</p><form method="post" action="/app/locations/loc1"><input type="hidden" name="_csrf" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/><div class="field"><label for="loc-name">Location name</label><input id="loc-name" name="name" type="text" value="" required="" aria-describedby="loc-name-error" aria-invalid="true"/><p class="error" id="loc-name-error">Check this.</p></div><div class="field"><label for="loc-address">Address (optional)</label><input id="loc-address" name="address" type="text" value="x" aria-describedby="loc-address-error" aria-invalid="true"/><p class="error" id="loc-address-error">Check this.</p></div><button type="submit">Save</button></form><h2>Delete</h2><p>Only a location that no session type uses can be deleted.</p><form method="post" action="/app/locations/loc1/delete"><input type="hidden" name="_csrf" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/><button type="submit">Delete location</button></form></main><footer><a href="/">Powered by LAXCAL</a></footer></body></html>

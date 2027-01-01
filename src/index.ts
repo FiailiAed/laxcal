@@ -6,6 +6,7 @@ import { pingDatabase } from "./platform/database.ts";
 import { onError } from "./platform/errors.ts";
 import { securityHeaders } from "./platform/headers.ts";
 import { appGuard, appRoutes } from "./routes/app/index.ts";
+import { bookingRoutes } from "./routes/public/booking.ts";
 import { loginRoutes } from "./routes/public/login.ts";
 import { staticPages } from "./routes/public/static.ts";
 import { authRoutes } from "./routes/system/auth.ts";
@@ -35,6 +36,10 @@ export function createApp(deps: AppDeps = defaultDeps) {
       return ok;
     })(c),
   );
+
+  // Last: /:org and /:org/:session match any one- or two-segment path, so every fixed route above
+  // must answer first.
+  app.route("/", bookingRoutes(deps));
 
   return app;
 }

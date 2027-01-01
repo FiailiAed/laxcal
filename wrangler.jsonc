@@ -13,6 +13,10 @@
   // https://developers.cloudflare.com/workers/wrangler/configuration/#non-inheritable-keys). The client
   // ID is public. GOOGLE_CLIENT_SECRET is a secret: `.dev.vars` locally, a Worker secret on staging.
   // Production has no Google client yet, so it has none of these and sign-in there fails closed.
+  // WP7: RATE_LIMIT_KEY and FORM_TOKEN_KEY are Worker secrets on staging and preview (set with
+  // `wrangler secret put --env <name>`). Locally they come from `.dev.vars` (copy
+  // `.dev.vars.example`), in the Workers tests from vitest.config.ts. Never in "vars": a top-level
+  // var would be offered to every environment.
   "vars": {
     "GOOGLE_CLIENT_ID": "267055138641-ifqvusormiu2qg4rgi48s4u9ks6h34e3.apps.googleusercontent.com",
     "GOOGLE_REDIRECT_URI": "http://localhost:8787/auth/google/callback"

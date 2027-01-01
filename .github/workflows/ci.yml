@@ -91,6 +91,8 @@ jobs:
           fi
       - uses: actions/checkout@v7.0.1
         with:
+          # All history, so the released-migration check finds the merge base with origin/main.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7.1.0
         with:
@@ -125,6 +127,8 @@ jobs:
       - name: Start wrangler dev
         run: |
           npx wrangler d1 migrations apply DB --local
+          # WP7: the booking keys' local-only values, so the book page renders its form.
+          cp .dev.vars.example .dev.vars
           nohup npx wrangler dev --port 8787 > wrangler-dev.log 2>&1 &
           for i in $(seq 1 60); do
             curl -fsS http://localhost:8787/healthz && exit 0
@@ -196,6 +200,12 @@ jobs:
           # WP4 security review: previews run on the separate laxcal-preview Worker and database,
           # never as versions of staging (which would inherit staging's secrets and D1).
           npx wrangler d1 migrations apply laxcal-preview --remote --env preview
+          # WP7: the booker pages in scripts/pages.json need their fixture rows, or axe (7) and
+          # Lighthouse (8) would measure a 404. Fake data only (example.com, 555-01xx); each file
+          # deletes its own rows first, so applying it again is safe. Preview database only.
+          for f in $(node -e 'for (const p of require("./scripts/pages.json")) if (p.fixtureSql && !p.signedIn) console.log(p.fixtureSql)'); do
+            npx wrangler d1 execute laxcal-preview --remote --env preview --file "$f"
+          done
           npx wrangler versions upload --env preview --preview-alias "pr-$PR"
           if ! URL=$(node --experimental-strip-types scripts/wrangler-output.ts preview-url "$WRANGLER_OUTPUT_FILE_PATH"); then
             echo "::error::no https preview URL ending in .workers.dev in the versions upload output"

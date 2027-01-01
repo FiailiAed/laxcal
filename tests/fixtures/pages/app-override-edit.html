@@ -158,4 +158,11 @@ select {
 form + form {
   margin-top: 1.5rem;
 }
+.hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
 </style></head><body><main><nav aria-label="Setup"><a href="/app">Home</a> <a href="/app/sessions">Session types</a> <a href="/app/hours">Hours</a></nav><h1>Edit date change</h1><p class="notice" role="alert">Not saved. Check the marked fields.</p><form method="post" action="/app/hours/overrides/o1"><input type="hidden" name="_csrf" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/><div class="field"><label for="ovr-date">Date</label><input id="ovr-date" name="date" type="date" value="" required="" aria-describedby="ovr-date-error" aria-invalid="true"/><p class="error" id="ovr-date-error">Check this.</p></div><p class="hint">Times are in EST.</p><div class="field"><label for="ovr-start">Start</label><input id="ovr-start" name="start" type="time" value="" required="" aria-describedby="ovr-start-error" aria-invalid="true"/><p class="error" id="ovr-start-error">Check this.</p></div><div class="field"><label for="ovr-end">End</label><input id="ovr-end" name="end" type="time" value="" required="" aria-describedby="ovr-end-error" aria-invalid="true"/><p class="error" id="ovr-end-error">Check this.</p></div><div class="field"><label for="ovr-kind">Change</label><select id="ovr-kind" name="kind" aria-describedby="ovr-kind-error" aria-invalid="true"><option value="closed">Closed (time off)</option><option value="open" selected="">Open (extra time)</option></select><p class="error" id="ovr-kind-error">Check this.</p></div><button type="submit">Save</button></form><h2>Delete</h2><form method="post" action="/app/hours/overrides/o1/delete"><input type="hidden" name="_csrf" value="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"/><button type="submit">Delete date change</button></form></main><footer><a href="/">Powered by LAXCAL</a></footer></body></html>

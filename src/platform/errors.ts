@@ -9,12 +9,12 @@ import { serverErrorPage } from "../views/pages/server-error.tsx";
 /**
  * The route that would have answered: method and registered pattern (e.g. "POST /app/start"),
  * never the request path or any value from the request. Middleware (method ALL) is skipped, so an
- * error in the /app guard still names the page. "unmatched" when no route fits.
+ * error in the /app guard still names the page. When several routes match (WP7's /:org matches
+ * /app too), the first registered one is named: it is the one that answers. "unmatched" when no
+ * route fits.
  */
 export function routeName(c: Context): string {
-  const route = matchedRoutes(c)
-    .filter((r) => r.method !== "ALL")
-    .at(-1);
+  const route = matchedRoutes(c).filter((r) => r.method !== "ALL")[0];
   return route ? `${route.method} ${route.path}` : "unmatched";
 }
 
